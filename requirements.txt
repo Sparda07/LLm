@@ -1,0 +1,10 @@
+# Laptop side (Python 3.11). The Colab notebook installs its own CV packages.
+pandas
+numpy
+scipy
+scikit-learn
+pyarrow
+tqdm
+chromadb
+streamlit
+requests

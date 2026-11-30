@@ -1,0 +1,118 @@
+"""Vector index over the case base (ChromaDB) + similarity search.
+
+Two feature sets, because the two query sources know different things:
+  * "full": event context + shape split by possession  -> for queries built from event data / 360
+  * "cv"  : minute + score + overall shape (all_*)     -> for queries from broadcast video (CV cannot
+                                                          tell who has the ball, so no ip_/op_ split)
+
+Features are z-scored with statistics fitted on the case base, so every feature counts equally
+in the L2 distance. Missing values are filled with the case-base median.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import chromadb
+import numpy as np
+import pandas as pd
+
+SHAPE = ["width", "depth", "centroid_x", "compactness", "line_height"]
+CONTEXT = ["minute", "goal_diff"]
+EVENT = ["pre_xg_for", "pre_xg_against", "pre_shots_for", "pre_shots_against",
+         "pre_possession", "pre_field_tilt", "pre_ppda_log"]
+FEATURE_SETS = {
+    "full": CONTEXT + EVENT + [f"ip_{f}" for f in SHAPE] + [f"op_{f}" for f in SHAPE],
+    "cv": CONTEXT + [f"all_{f}" for f in SHAPE],
+}
+META_COLS = ["case_id", "match_id", "match", "competition", "team", "opponent", "minute", "game_state",
+             "goal_diff", "is_control", "action_class", "action_type", "formation_before", "formation_after",
+             "opp_formation", "subs_on", "subs_off", "improved", "delta_xgd", "post_goals_for",
+             "post_goals_against", "struggling"]
+
+
+def load_cases(path: str | Path) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    df["pre_ppda_log"] = np.log1p(df["pre_ppda"].clip(upper=50))  # PPDA is heavy-tailed
+    for c in ("subs_on", "subs_off"):
+        df[c] = df[c].fillna("")
+    return df
+
+
+def describe(r) -> str:
+    """Short text of one case — this is what the LLM reads as evidence."""
+    if r["is_control"]:
+        change = "made no change"
+    else:
+        parts = []
+        if r["formation_before"] != r["formation_after"]:
+            parts.append(f"switched {r['formation_before']} -> {r['formation_after']}")
+        if r["subs_on"]:
+            parts.append(f"brought on {r['subs_on']} for {r['subs_off']}")
+        change = " and ".join(parts) or "made a like-for-like change"
+    return (f"{r['match']} ({r['competition']}), minute {r['minute']}: {r['team']} was {r['game_state']} "
+            f"{r['goals_for']}-{r['goals_against']} in {r['formation_before']} vs {r['opp_formation']}, "
+            f"and {change}. Next 15 min: goals {r['post_goals_for']}-{r['post_goals_against']}, "
+            f"xG difference changed by {r['delta_xgd']:+.2f} -> {'IMPROVED' if r['improved'] else 'did not improve'}.")
+
+
+class CaseIndex:
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        self.client = chromadb.PersistentClient(path=str(self.db_path))
+        scaler_file = self.db_path / "scalers.json"
+        self.scalers = json.loads(scaler_file.read_text()) if scaler_file.exists() else {}
+
+    # ------------------------------------------------------------ build
+    def build(self, df: pd.DataFrame) -> None:
+        for name, cols in FEATURE_SETS.items():
+            X = df[cols].astype(float)
+            med, mu, sd = X.median(), X.mean(), X.std().replace(0, 1)
+            self.scalers[name] = {"cols": cols, "median": med.to_dict(), "mean": mu.to_dict(), "std": sd.to_dict()}
+            Z = ((X.fillna(med) - mu) / sd).values.tolist()
+            try:
+                self.client.delete_collection(f"cases_{name}")
+            except Exception:
+                pass
+            col = self.client.create_collection(f"cases_{name}")  # default space = L2
+            metas = [{k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()}
+                     for r in df[META_COLS].to_dict("records")]
+            col.add(ids=df["case_id"].tolist(), embeddings=Z, metadatas=metas,
+                    documents=[describe(r) for _, r in df.iterrows()])
+        (self.db_path / "scalers.json").write_text(json.dumps(self.scalers, indent=1))
+
+    # ------------------------------------------------------------ query
+    def vectorize(self, state: dict, feature_set: str) -> list[float]:
+        s = self.scalers[feature_set]
+        out = []
+        for c in s["cols"]:
+            v = state.get(c)
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                v = s["median"][c]
+            out.append((float(v) - s["mean"][c]) / s["std"][c])
+        return out
+
+    def search(self, state: dict, feature_set: str = "full", k: int = 30, controls: bool = False,
+               same_game_state: bool = True, minute_window: int | None = 15,
+               exclude_match: int | None = None, action_type: str | None = None) -> pd.DataFrame:
+        """k most similar cases. Hard filters (metadata) first, then L2 similarity."""
+        conds = [{"is_control": controls}]
+        if action_type:
+            conds.append({"action_type": action_type})
+        if same_game_state and state.get("game_state"):
+            conds.append({"game_state": state["game_state"]})
+        if minute_window is not None and state.get("minute") is not None:
+            conds += [{"minute": {"$gte": int(state["minute"]) - minute_window}},
+                      {"minute": {"$lte": int(state["minute"]) + minute_window}}]
+        if exclude_match is not None:
+            conds.append({"match_id": {"$ne": int(exclude_match)}})
+        where = conds[0] if len(conds) == 1 else {"$and": conds}
+        col = self.client.get_collection(f"cases_{feature_set}")
+        res = col.query(query_embeddings=[self.vectorize(state, feature_set)], n_results=k, where=where,
+                        include=["metadatas", "distances", "documents"])
+        if not res["ids"][0]:
+            return pd.DataFrame()
+        out = pd.DataFrame(res["metadatas"][0])
+        out["distance"] = np.sqrt(res["distances"][0])  # Chroma returns squared L2
+        out["evidence"] = res["documents"][0]
+        return out

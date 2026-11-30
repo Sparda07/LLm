@@ -1,0 +1,13 @@
+# Data is NOT committed:
+#  - data/raw      : StatsBomb open data (3+ GB) -> re-download with scripts/01_download_statsbomb.py
+#  - data/cv       : derived from SoccerNet videos (NDA) -> produced by notebooks/01_cv_pipeline_colab.ipynb
+#  - data/chroma   : vector DB -> rebuilt by scripts/03_build_index.py
+#  - data/processed: case base -> rebuilt by scripts/02_build_case_base.py
+data/
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.streamlit/secrets.toml
+.env
+.venv/
