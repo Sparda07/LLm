@@ -16,7 +16,12 @@ from pathlib import Path
 import pandas as pd
 
 from chat import ask_for_missing, guard, live_video_features, missing_fields, parse_message
-from llm import DEFAULT_MODEL, ask_llm, build_context, evidence_list, ollama_available, template_answer
+import re
+
+from llm import (DEFAULT_MODEL, ask_llm, bangla_summary, build_context, ensure_citations, evidence_list,
+                 ollama_available, template_answer)
+
+BN = re.compile(r"[ঀ-৿]")
 from recommender import recommend
 from retrieval import CaseIndex
 
@@ -65,6 +70,9 @@ class ChatSession:
                 source = "llm" if self.use_llm else "template"
             except Exception:
                 reply, source = template_answer(self.rec), "template"
+            reply = ensure_citations(reply, self.rec)
+            if BN.search(text):   # coach wrote Bangla: reliable Bangla summary first, LLM details in English
+                reply = bangla_summary(self.rec) + "\n\n---\n**Details (English):**\n\n" + reply
             self.thread = [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
             return {"kind": "answer", "content": reply, "source": source, "rec": self.rec,
                     "context": build_context(self.rec), "evidence": evidence_list(self.rec),

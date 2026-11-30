@@ -60,14 +60,14 @@ def main():
         for side in "LR":
             for f in SHAPE_FEATURES:
                 a, b = f_cv.get(side, {}).get(f, np.nan), f_gt.get(side, {}).get(f, np.nan)
-                rows.append({"clip": gf.stem, "side": side, "feature": f, "cv": a, "gt": b})
+                rows.append({"clip": gf.stem, "side": side, "feature": f, "cv_val": a, "gt_val": b})
     r = pd.DataFrame(rows).dropna()
-    r["err"] = r.cv - r.gt
+    r["err"] = r["cv_val"] - r["gt_val"]   # ('gt' would clash with DataFrame.gt)
     tab = r.groupby("feature").agg(MAE=("err", lambda e: e.abs().mean()), bias=("err", "mean"),
-                                   median_AE=("err", lambda e: e.abs().median()), gt_mean=("gt", "mean")).reset_index()
+                                   median_AE=("err", lambda e: e.abs().median()), gt_mean=("gt_val", "mean")).reset_index()
     tab["rel_err_pct"] = 100 * tab.MAE / tab.gt_mean
     tab.round(2).to_csv(CV / "eval_v2" / "feature_error_table_local.csv", index=False)
-    print(f"clips: {r.clip.nunique()}")
+    print(f"clips: {r['clip'].nunique()}")
     print(tab.round(2).to_string(index=False))
 
 

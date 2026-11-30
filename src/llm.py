@@ -40,7 +40,7 @@ Rules:
 4. If the top action has "insufficient evidence" or "low" confidence, say so clearly.
 5. Remember that changing nothing also has a success rate (the baseline); compare against it.
 6. Be short and practical: a coach has seconds to read this.
-7. Answer in the same language the coach used (e.g. Bangla if the coach wrote in Bangla).
+7. Always answer in English (a Bangla summary is added separately by the system when needed).
 8. "Improved" means the team played better in the NEXT 15 MINUTES (outscored the opponent or raised its
    xG difference). It does NOT mean winning the match. Never say a comeback or win is likely unless the
    MATCH OUTLOOK numbers say so.
@@ -113,13 +113,19 @@ def ask_llm(rec: Recommendation, question: str = "What should we change now?",
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": build_context(rec)},
                     *history,
-                    {"role": "user", "content": question}]
+                    {"role": "user", "content":
+                        "FOLLOW-UP QUESTION. Answer it directly in 2-4 sentences. Do NOT repeat the "
+                        "Recommendation/Why/Confidence format. Cite the evidence cases you use as [C#]. If the "
+                        f"evidence does not answer it, say so.\n\nQuestion: {question}"}]
     else:
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": build_context(rec) + f"\n\nCOACH'S QUESTION: {question}"}]
     body = json.dumps({"model": model, "messages": messages, "stream": False,
                        # 4096-token context fits the evidence bundle; cap the answer length for speed
-                       "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 350}}).encode()
+                       # temperature 0: same evidence -> same answer (consistency); seed fixed as well
+                       # repeat_penalty: greedy decoding of a 7B model can loop on one word
+                       "options": {"temperature": 0, "seed": 42, "repeat_penalty": 1.15,
+                                   "num_ctx": 4096, "num_predict": 350}}).encode()
     req = urllib.request.Request(OLLAMA_URL, data=body, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -129,6 +135,57 @@ def ask_llm(rec: Recommendation, question: str = "What should we change now?",
             raise RuntimeError(f"Ollama is running but model '{model}' is not downloaded. "
                                f"Run: ollama pull {model}") from e
         raise
+
+
+BN_ACTION = {
+    "shape_change_attacking": "ফরমেশন বদলে দলকে আরও আক্রমণাত্মক করুন",
+    "shape_change_defensive": "ফরমেশন বদলে দলকে আরও রক্ষণাত্মক / নিয়ন্ত্রিত করুন",
+    "shape_change_neutral": "একই ভারসাম্য রেখে ফরমেশন নতুনভাবে সাজান",
+    "subs_only_attacking": "আক্রমণাত্মক বদলি করুন (যেমন মিডফিল্ডারের বদলে ফরোয়ার্ড)",
+    "subs_only_defensive": "রক্ষণাত্মক বদলি করুন",
+    "subs_only_neutral": "একই পজিশনে বদলি করুন (নতুন শক্তি, একই কাঠামো)",
+}
+BN_LEVEL = {"high": "উচ্চ", "medium": "মাঝারি", "low": "নিম্ন", "insufficient evidence": "পর্যাপ্ত প্রমাণ নেই"}
+
+
+def bangla_summary(rec: Recommendation) -> str:
+    """Deterministic Bangla summary (the 7B model writes unreliable Bangla: wrong meanings, invented details).
+    Every number comes straight from the statistics, so it cannot be mistranslated."""
+    o, b, best = rec.outlook or {}, rec.baseline, rec.best
+    lines = []
+    if o.get("n"):
+        lines.append(f"**ম্যাচের বাস্তবতা:** অতীতে প্রায় এই মিনিটে একই গোল-ব্যবধানে থাকা {o['n']}টি দলের মধ্যে "
+                     f"{o['avoid_defeat']}টি হার এড়িয়েছে ({o['p_avoid_defeat']:.0%}) এবং {o['won']}টি জিতেছে ({o['p_win']:.0%}).")
+    if best is None:
+        lines.append("**পরামর্শ:** কোনো পরিবর্তনের পক্ষে যথেষ্ট প্রমাণ নেই (প্রতিটির জন্য অন্তত ৫টি অতীত উদাহরণ দরকার).")
+        lines.append(f"**তুলনা:** কিছু না বদলানো দলগুলোর {b['rate']:.0%} পরের ১৫ মিনিটে ভালো খেলেছে.")
+        return "\n\n".join(lines)
+    tf = best.get("typical_new_formation")
+    form = f" (সাধারণত {tf} ফরমেশনে)" if isinstance(tf, str) else ""
+    ev = evidence_list(rec)
+    tags = " ".join(f"[{t}]" for t in ev[ev["action_type"] == best["action_type"]]["tag"])
+    lines += [
+        f"**পরামর্শ:** {BN_ACTION.get(best['action_type'], best['action_type'])}{form}.",
+        f"**কারণ:** একই রকম {best['n_cases']}টি অতীত পরিস্থিতির {best['n_improved']}টিতে এই পরিবর্তনের পর "
+        f"পরের ১৫ মিনিটে দলের খেলা ভালো হয়েছিল (ম্যাচের ফল নয়); কিছু না বদলালে এই হার ছিল {b['rate']:.0%}. {tags}",
+        f"**আস্থা:** {BN_LEVEL.get(best['confidence_level'], best['confidence_level'])} — কিছু না করার চেয়ে ভালো হওয়ার "
+        f"সম্ভাবনা {best['confidence']:.2f}.",
+    ]
+    return "\n\n".join(lines)
+
+
+def ensure_citations(answer: str, rec: Recommendation) -> str:
+    """If the LLM forgot to cite, append the evidence for the recommended change ([C#] tags).
+    Deterministic post-check, so every first answer is traceable to past cases."""
+    import re
+    if re.search(r"C\d+", answer) or rec.best is None:
+        return answer
+    ev = evidence_list(rec)
+    best = ev[ev["action_type"] == rec.best["action_type"]]
+    if not len(best):
+        return answer
+    tags = " ".join(f"[{t}]" for t in best["tag"])
+    return answer.rstrip() + f"\n\n**Evidence:** {tags} (past cases of this change; open 'Evidence' below)"
 
 
 def ollama_available() -> bool:

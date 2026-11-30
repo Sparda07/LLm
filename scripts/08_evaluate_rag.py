@@ -47,14 +47,21 @@ SIZES = dict(retrieval=80, gen=8, followup=3, consistency=2, paraphrase=2) if QU
 
 
 # ====================================================================== helpers
-def ollama_json(prompt: str, model: str = DEFAULT_MODEL, timeout: int = 300) -> dict:
+def ollama_json(prompt: str, model: str = DEFAULT_MODEL, timeout: int = 300, retries: int = 2) -> dict:
+    # num_ctx MUST match the assistant's (4096): a different value makes Ollama reload the model on a
+    # 4 GB GPU between every call, which caused HTTP 500 errors.
     body = json.dumps({"model": model, "stream": False, "format": "json",
                        "messages": [{"role": "user", "content": prompt}],
-                       "options": {"temperature": 0, "num_ctx": 6144, "num_predict": 700}}).encode()
-    req = urllib.request.Request("http://localhost:11434/api/chat", data=body,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(json.loads(r.read())["message"]["content"])
+                       "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 600}}).encode()
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request("http://localhost:11434/api/chat", data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(json.loads(r.read())["message"]["content"])
+        except Exception:
+            if attempt == retries:
+                raise
 
 
 def is_relevant(r, q) -> bool:
@@ -164,14 +171,38 @@ ANSWER:
 
 Tasks:
 1. List every factual claim in the ANSWER (max 8). For each say whether the CONTEXT supports it (true/false).
-2. relevance: 1-5, how directly the ANSWER addresses the QUESTION.
-3. helpfulness: 1-5, how useful it is for a coach right now: specific, actionable, honest about uncertainty,
-   realistic about the match situation (5 = excellent).
+2. Write one sentence of reasoning about relevance and helpfulness BEFORE giving the scores.
+3. relevance (1-5): 5 = directly and fully answers the question; 4 = answers it with minor gaps;
+   3 = partly answers it; 2 = mostly about something else; 1 = does not answer it at all.
+4. helpfulness (1-5) for a coach during a match: 5 = specific, actionable, honest about uncertainty and
+   realistic about the score; 4 = useful with small issues; 3 = somewhat useful but vague;
+   2 = hard to act on or partly misleading; 1 = useless or misleading.
 Reply with JSON only:
-{{"claims": [{{"claim": "...", "supported": true}}], "relevance": 1, "helpfulness": 1}}"""
+{{"claims": [{{"claim": "...", "supported": true}}], "reasoning": "...", "relevance": 1, "helpfulness": 1}}"""
+
+
+def to_english(text: str) -> str:
+    """The 7B judge cannot read Bangla reliably (it scored every Bangla answer 1/5), so Bangla text is
+    translated to English first and the judge sees the translation."""
+    if not BN_CHARS.search(text or ""):
+        return text
+    try:
+        j = ollama_json("Translate this football coaching text from Bangla to English. Keep every number, "
+                        "formation and [C#] tag exactly. Reply as JSON {\"english\": \"...\"}.\n\n" + text)
+        return j.get("english") or text
+    except Exception:
+        return text
+
+
+DETAILS = "**Details (English):**"
 
 
 def judge(context: str, question: str, answer: str) -> dict:
+    # Bangla replies = deterministic Bangla summary (numbers copied from the statistics, faithful by
+    # construction) + the LLM's English details. The judge evaluates the LLM-written English part.
+    if DETAILS in answer:
+        answer = answer.split(DETAILS, 1)[1]
+    question, answer = to_english(question), to_english(answer)
     try:
         j = ollama_json(JUDGE.format(context=context, question=question, answer=answer))
         claims = j.get("claims") or []
@@ -394,8 +425,14 @@ def report(res: dict):
 def main():
     idx, df = CaseIndex(ROOT / "data" / "chroma"), load_cases(ROOT / "data" / "processed" / "cases.csv")
     res = {"quick": QUICK, "sizes": SIZES}
-    print("A. retrieval ..."); res["retrieval"] = eval_retrieval(idx, df)
-    print("D. CV robustness ..."); res["cv_robustness"] = eval_cv_robustness(idx, df)
+    prev = json.loads((OUT / "rag_eval.json").read_text()) if (OUT / "rag_eval.json").exists() else {}
+    if "--generation-only" in sys.argv and prev.get("retrieval"):
+        # retrieval and CV robustness do not use the LLM -> reuse the previous run
+        print("A/D. reusing retrieval and CV-robustness results from the previous run")
+        res["retrieval"], res["cv_robustness"] = prev["retrieval"], prev.get("cv_robustness", {})
+    else:
+        print("A. retrieval ..."); res["retrieval"] = eval_retrieval(idx, df)
+        print("D. CV robustness ..."); res["cv_robustness"] = eval_cv_robustness(idx, df)
     mj = OUT / "metrics.json"
     if mj.exists():
         bt = json.loads(mj.read_text())
