@@ -213,6 +213,8 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
         "post_xg_for": post["xg_for"] * norm_post, "post_xg_against": post["xg_against"] * norm_post,
         "post_goals_for": post["goals_for"], "post_goals_against": post["goals_against"],
         "delta_xgd": xgd_post - xgd_pre,
+        # final result (regular + extra time, no shoot-out) -> used for the "how realistic is a comeback" check
+        "final_goals_for": ctx["final"][team][0], "final_goals_against": ctx["final"][team][1],
     }
     row.update(extra)
     return row
@@ -233,6 +235,7 @@ def build_match(mid, meta, label) -> list[dict]:
         "mid": mid, "label": label, "match_name": f"{teams[0]} vs {teams[1]}",
         "date": meta.get("match_date"), "stage": meta.get("competition_stage", {}).get("name"),
         "opp": {teams[0]: teams[1], teams[1]: teams[0]},
+        "final": {tm: score_before(events, tm, len(events)) for tm in teams},
     }
 
     # position a substitute played when he came on

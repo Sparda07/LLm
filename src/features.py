@@ -26,9 +26,12 @@ def shape_from_positions(xy: np.ndarray) -> dict | None:
     x, y = xy[:, 0], xy[:, 1]
     centroid = xy.mean(axis=0)
     deepest = np.sort(x)[:3]  # approx. defensive line: mean x of the 3 deepest outfield players
+    # width/depth = 10th-90th percentile spread, not max-min: one badly placed player (common with CV
+    # homography errors on far-away players) would otherwise inflate the value. CV v1/v2 showed depth
+    # over-estimated by ~9 units with max-min.
     return {
-        "width": float(y.max() - y.min()),
-        "depth": float(x.max() - x.min()),
+        "width": float(np.percentile(y, 90) - np.percentile(y, 10)),
+        "depth": float(np.percentile(x, 90) - np.percentile(x, 10)),
         "centroid_x": float(centroid[0]),
         "compactness": float(np.linalg.norm(xy - centroid, axis=1).mean()),
         "line_height": float(deepest.mean()),

@@ -26,14 +26,21 @@ FEATURE_SETS = {
     "cv": CONTEXT + [f"all_{f}" for f in SHAPE],
 }
 META_COLS = ["case_id", "match_id", "match", "competition", "team", "opponent", "minute", "game_state",
-             "goal_diff", "is_control", "action_class", "action_type", "formation_before", "formation_after",
+             "goal_diff", "gd_band", "is_control", "action_class", "action_type", "formation_before", "formation_after",
              "opp_formation", "subs_on", "subs_off", "improved", "delta_xgd", "post_goals_for",
              "post_goals_against", "struggling"]
+
+
+def gd_band(goal_diff: int) -> int:
+    """Goal-difference band used as a HARD filter: -3 means 'behind by 3 or more', +3 'ahead by 3 or more'.
+    A team 1-7 down is only compared with teams at least 3 goals down, never with teams 1 goal down."""
+    return int(max(-3, min(3, goal_diff)))
 
 
 def load_cases(path: str | Path) -> pd.DataFrame:
     df = pd.read_csv(path)
     df["pre_ppda_log"] = np.log1p(df["pre_ppda"].clip(upper=50))  # PPDA is heavy-tailed
+    df["gd_band"] = df["goal_diff"].map(gd_band)
     for c in ("subs_on", "subs_off"):
         df[c] = df[c].fillna("")
     return df
@@ -99,8 +106,8 @@ class CaseIndex:
         conds = [{"is_control": controls}]
         if action_type:
             conds.append({"action_type": action_type})
-        if same_game_state and state.get("game_state"):
-            conds.append({"game_state": state["game_state"]})
+        if same_game_state and state.get("goal_diff") is not None:
+            conds.append({"gd_band": gd_band(int(state["goal_diff"]))})
         if minute_window is not None and state.get("minute") is not None:
             conds += [{"minute": {"$gte": int(state["minute"]) - minute_window}},
                       {"minute": {"$lte": int(state["minute"]) + minute_window}}]

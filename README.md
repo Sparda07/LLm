@@ -30,11 +30,16 @@ Score, minute, formation (from the coach) ────────────�
 | `scripts/04_demo_query.py` | Retrieval + confidence demo (leave-one-match-out) |
 | `scripts/05_ask_bot.py` | Command-line bot |
 | `scripts/06_cv_features.py` | Team-shape features from the CV player positions |
+| `scripts/07_evaluate.py` | Leave-one-match-out backtest: Brier, AUC, calibration, sanity tests |
+| `scripts/08_evaluate_rag.py` | RAG evaluation: retrieval hit rate, context precision/recall, faithfulness, citation accuracy, relevance, instruction following, helpfulness, consistency, safety, task completion, latency, CV robustness |
+| `scripts/09_cv_feature_eval.py` | CV team-shape feature error vs. SoccerNet-GSR ground truth (runs locally) |
 | `notebooks/01_cv_pipeline_colab.ipynb` | CV pipeline on SoccerNet-GSR, with evaluation against ground truth (Google Colab, T4 GPU) |
 | `src/features.py` | Team-shape features shared by the 360 and CV sides |
 | `src/retrieval.py` | ChromaDB index and search |
 | `src/confidence.py` | Beta-posterior confidence vs. the no-change baseline |
-| `src/recommender.py`, `src/llm.py` | Recommendation pipeline and the LLM layer |
+| `src/recommender.py`, `src/llm.py` | Recommendation pipeline, match outlook (comeback realism) and the LLM layer |
+| `src/chat.py`, `src/pipeline.py` | Message parsing (English/Bangla), safety guard, one coach conversation (shared by app and evaluation) |
+| `src/visuals.py` | Tactics-board formation change and options chart |
 | `app.py` | Streamlit chat interface |
 
 ## Setup

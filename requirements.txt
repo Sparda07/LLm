@@ -8,3 +8,4 @@ tqdm
 chromadb
 streamlit
 requests
+matplotlib
