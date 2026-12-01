@@ -34,7 +34,39 @@ PREDICTORS = [("p_system", "FootballMind (action-specific, retrieved cases)", GR
               ("p_no_change_similar", "Ablation: retrieved situations only (no action info)", AMBER),
               ("p_action_avg", "Baseline: average success of that change", GREY),
               ("p_global", "Baseline: global average", "#c4cbc7")]
-FSETS = ("full", "cv", "context")
+FSETS = ("full", "cv", "context", "mcq")
+LADDER = [("context", "Minute + score only\n(what the coach types)"),
+          ("cv", "+ team shape from video"),
+          ("mcq", "+ 5 one-click answers\n(MCQ, simulated)"),
+          ("full", "+ exact match statistics\n(upper bound)")]
+
+
+def ladder_figure(bts: dict, path: Path) -> list:
+    """How much each kind of information adds (AUC with 95% bootstrap CI)."""
+    rows = []
+    for fs, label in LADDER:
+        if fs not in bts:
+            continue
+        d = bts[fs].dropna(subset=["p_system"])
+        a = roc_auc_score(d.improved, d.p_system)
+        lo, hi = bootstrap_auc(d.improved, d.p_system, n=500)
+        acc = ((d.p_system >= .5).astype(int) == d.improved).mean()
+        rows.append({"set": fs, "label": label, "auc": a, "lo": lo, "hi": hi, "acc": acc, "n": len(d)})
+    fig, ax = plt.subplots(figsize=(7.4, 3.9), dpi=150)
+    x = np.arange(len(rows))
+    colours = ["#c4cbc7", GREY, AMBER, GREEN][-len(rows):] if len(rows) == 4 else [GREY] * len(rows)
+    for xi, r, c in zip(x, rows, colours):
+        ax.bar(xi, r["auc"], .6, color=c)
+        ax.errorbar(xi, r["auc"], yerr=[[r["auc"] - r["lo"]], [r["hi"] - r["auc"]]], fmt="none", ecolor="#1b2420", capsize=4, lw=1)
+        ax.text(xi, r["hi"] + .006, f"AUC {r['auc']:.3f}\nacc {r['acc']:.1%}", ha="center", fontsize=7.5)
+    ax.axhline(.5, ls="--", c="#1b2420", lw=1); ax.text(len(rows) - .55, .502, "chance", fontsize=7)
+    ax.set_xticks(x, [r["label"] for r in rows], fontsize=7.5); ax.set_ylim(.45, .72)
+    ax.set_ylabel("AUC (leave-one-match-out)")
+    ax.set_title("What information the system needs: AUC by input", fontsize=10.5, fontweight="bold", loc="left")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout(); fig.savefig(path); plt.close(fig)
+    return rows
 V351 = EVAL / "v351"          # results before the data expansion (351 matches, before LLM fixes)
 
 
@@ -305,6 +337,7 @@ def main():
         calibration_figure(bts["full"], bts.get("cv"), OUT / "calibration.png")
         advice_figure(bts["full"], OUT / "advice_outcome.png")
     expansion = data_expansion_figure(OUT / "data_expansion.png")
+    ladder = ladder_figure(bts, OUT / "information_ladder.png")
     rag_before_after_figure(OUT / "rag_before_after.png")
 
     wb = Workbook()
@@ -321,6 +354,8 @@ def main():
         # (group, metric, value, unit, how measured, what good looks like)
         ("1. Outcome prediction", "AUC (full features)", aucs.get("full", {}).get("p_system"), "0-1",
          "Leave-one-match-out on real 2nd-half tactical changes: predicted P(improve) vs what happened", "> 0.5; higher is better"),
+        ("1. Outcome prediction", "AUC with the 5 quick questions (MCQ, simulated)", aucs.get("mcq", {}).get("p_system"), "0-1",
+         "Coach answers 5 one-click questions (3 levels each); answers simulated from the true statistics", "close to the full-statistics AUC"),
         ("1. Outcome prediction", "AUC (minute + score only)", aucs.get("context", {}).get("p_system"), "0-1",
          "Same, using only what a coach types (minute and score), searching all 2,651 matches", "> 0.5"),
         ("1. Outcome prediction", "AUC before data expansion (351 matches, same queries)", expansion.get("351 matches", {}).get("AUC"), "0-1",
@@ -428,7 +463,7 @@ def main():
     # ---- 2. Prediction (backtest)
     ws = wb.create_sheet("Prediction (backtest)")
     r = 1
-    for fs, m in (("full", full), ("cv", cvm), ("context", metrics.get("context", {}))):
+    for fs, m in (("full", full), ("cv", cvm), ("context", metrics.get("context", {})), ("mcq", metrics.get("mcq", {}))):
         if not m:
             continue
         t = pd.DataFrame([{"Predictor": label, "Brier (lower=better)": m[col]["brier"],
@@ -467,6 +502,8 @@ def main():
     add_image(ws, OUT / "data_expansion.png", "A76", 600)
     add_image(ws, OUT / "rag_before_after.png", "J76", 620)
     add_image(ws, OUT / "roc_context.png", "A100", 520)
+    add_image(ws, OUT / "information_ladder.png", "J100", 620)
+    add_image(ws, OUT / "roc_mcq.png", "A124", 520)
 
     # ---- 4. Sanity tests
     ws = wb.create_sheet("Sanity tests")

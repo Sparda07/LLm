@@ -8,12 +8,13 @@ so the system still works (and serves as the "no-LLM" ablation in the evaluation
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
 
 from recommender import Recommendation
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
-DEFAULT_MODEL = "qwen2.5:7b"
+DEFAULT_MODEL = os.environ.get("FOOTBALLMIND_MODEL", "qwen2.5:7b")
 PER_ACTION = 3   # evidence cases shown per action type
 
 
@@ -47,6 +48,8 @@ Rules:
 9. Always state the MATCH OUTLOOK honestly. If almost no past team in this position avoided defeat, say that
    plainly and frame the advice as improving the performance / limiting the damage, not as winning.
 10. If the notes say the evidence comes from a wider band of situations, mention that the evidence is weaker.
+11. The evidence cases are OTHER teams' matches. Never suggest bringing on a player by name; talk about
+    positions and roles (e.g. "an extra centre forward"), not the names in the evidence.
 
 For the FIRST answer about a situation use the format below. For FOLLOW-UP questions, answer the question
 directly in 2-4 sentences, still citing cases; only name player positions exactly as written in the evidence
@@ -108,9 +111,12 @@ def build_context(rec: Recommendation) -> str:
 
 
 def ask_llm(rec: Recommendation, question: str = "What should we change now?",
-            model: str = DEFAULT_MODEL, history: list | None = None, timeout: int = 400) -> str:
+            model: str = DEFAULT_MODEL, history: list | None = None, timeout: int = 400,
+            on_text=None) -> str:
     """history = earlier turns about this same situation ([{"role", "content"}, ...]).
-    The evidence context always comes first, then the conversation, then the new question."""
+    The evidence context always comes first, then the conversation, then the new question.
+    on_text: optional callback(text_so_far): the answer is streamed token by token, so the coach sees
+    the first words after ~1-2 s instead of waiting for the whole answer."""
     if history:
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": build_context(rec)},
@@ -122,7 +128,9 @@ def ask_llm(rec: Recommendation, question: str = "What should we change now?",
     else:
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": build_context(rec) + f"\n\nCOACH'S QUESTION: {question}"}]
-    body = json.dumps({"model": model, "messages": messages, "stream": False,
+    body = json.dumps({"model": model, "messages": messages, "stream": on_text is not None,
+                       # keep the model in memory between questions (default unloads after 5 min -> slow first answer)
+                       "keep_alive": "60m",
                        # 4096-token context fits the evidence bundle; cap the answer length for speed
                        # temperature 0: same evidence -> same answer (consistency); seed fixed as well
                        # repeat_penalty: greedy decoding of a 7B model can loop on one word
@@ -131,7 +139,18 @@ def ask_llm(rec: Recommendation, question: str = "What should we change now?",
     req = urllib.request.Request(OLLAMA_URL, data=body, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())["message"]["content"]
+            if on_text is None:
+                return json.loads(r.read())["message"]["content"]
+            text = ""
+            for line in r:                         # Ollama streams one JSON object per line
+                if not line.strip():
+                    continue
+                chunk = json.loads(line)
+                text += chunk.get("message", {}).get("content", "")
+                on_text(text)
+                if chunk.get("done"):
+                    break
+            return text
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise RuntimeError(f"Ollama is running but model '{model}' is not downloaded. "

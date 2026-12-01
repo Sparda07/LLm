@@ -22,6 +22,7 @@ from scipy.optimize import linear_sum_assignment  # noqa: E402
 
 L, W = 105, 68                       # metres
 GRASS, LINE = "#2f7d4f", "#e8f3ec"
+CARD = "#f7faf8"                      # figure background (figures are images: they do not follow the app theme)
 BEFORE, AFTER, MOVED = "#cfd8d3", "#ffffff", "#ffc94d"
 LEVEL_COLOUR = {"high": "#1f7a4d", "medium": "#d08c1a", "low": "#9aa5a0", "insufficient evidence": "#d3d9d6"}
 SHORT = {
@@ -80,7 +81,7 @@ def formation_change_figure(before: str | None, after: str | None, note: str | N
         return None
     a = formation_positions(after)
     fig, ax = plt.subplots(figsize=(7.2, 4.9), dpi=150)
-    fig.patch.set_alpha(0)
+    fig.patch.set_facecolor(CARD)   # solid light card: readable in light AND dark theme
     _pitch(ax)
     if parse_formation(before) is not None and before != after:
         b = formation_positions(before)
@@ -117,7 +118,7 @@ def options_figure(actions, baseline: dict):
     d = actions.iloc[::-1]                                  # best on top
     y = np.arange(len(d))
     fig, ax = plt.subplots(figsize=(7.2, 0.62 * len(d) + 1.5), dpi=150)
-    fig.patch.set_alpha(0); ax.set_facecolor("none")
+    fig.patch.set_facecolor(CARD); ax.set_facecolor(CARD)   # readable in light AND dark theme
     colours = [LEVEL_COLOUR.get(l, "#9aa5a0") for l in d["confidence_level"]]
     ax.barh(y, d["success_rate"] * 100, color=colours, height=0.58, zorder=2)
     ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,

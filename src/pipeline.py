@@ -41,6 +41,7 @@ class ChatSession:
         self.mcq = MCQ(cases) if ask_mcq else None
         self.situation, self.rec, self.thread = {}, None, []
         self.lang, self.mcq_answers, self.pending_text = "en", {}, None
+        self.on_text = None      # set by the app: callback(text_so_far) to stream the answer to the screen
 
     def _shape(self) -> dict:
         if self.shape_override is not None:
@@ -89,7 +90,7 @@ class ChatSession:
                                                     "is running. Tell me a new minute or score and I'll re-analyse.",
                     "rec": self.rec, "context": build_context(self.rec)}
         try:
-            reply = ask_llm(self.rec, question=text, model=self.model, history=self.thread)
+            reply = ask_llm(self.rec, question=text, model=self.model, history=self.thread, on_text=self.on_text)
         except Exception as e:
             return {"kind": "error", "content": f"Sorry, I couldn't answer that right now ({e})."}
         self.thread += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
@@ -109,18 +110,21 @@ class ChatSession:
                     fset = "mcq"
         self.rec = recommend(self.index, state, fset, exclude_match=self.exclude_match, cases=self.cases)
         reply, source, llm_error = None, "template", None
+        # Bangla: the reliable Bangla summary is shown first (instantly), the LLM details stream below it
+        prefix = (bangla_summary(self.rec) + "\n\n---\n**Details (English):**\n\n") if self.lang == "bn" else ""
+        stream = (lambda t: self.on_text(prefix + t)) if self.on_text else None
+        if stream and prefix:
+            stream("")
         if self.use_llm:
             for _ in range(2):                     # one retry: Ollama can be briefly busy (e.g. loading the model)
                 try:
-                    reply, source = ask_llm(self.rec, question=text, model=self.model), "llm"
+                    reply, source = ask_llm(self.rec, question=text, model=self.model, on_text=stream), "llm"
                     break
                 except Exception as e:
                     llm_error = repr(e)
         if reply is None:
             reply = template_answer(self.rec)
-        reply = ensure_citations(reply, self.rec)
-        if self.lang == "bn":   # reliable Bangla summary first, LLM details in English
-            reply = bangla_summary(self.rec) + "\n\n---\n**Details (English):**\n\n" + reply
+        reply = prefix + ensure_citations(reply, self.rec)
         self.thread = [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
         return {"kind": "answer", "content": reply, "source": source, "llm_error": llm_error, "rec": self.rec,
                 "context": build_context(self.rec), "evidence": evidence_list(self.rec),
