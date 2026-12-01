@@ -225,7 +225,9 @@ def eval_retrieval(idx, df) -> dict:
         ctx = evidence_list(rec).sort_values("distance")
         flags = [is_relevant(by_id.loc[c], q) for c in ctx.case_id]
         others = iv[iv.match_id != q.match_id]
-        n_rel_total = int(sum(is_relevant(r, q) for _, r in others.iterrows()))
+        q_sign = np.sign(q["pre_xg_for"] - q["pre_xg_against"])
+        n_rel_total = int(((others.goal_diff == q.goal_diff) & ((others.minute - q.minute).abs() <= 10)
+                           & (np.sign(others.pre_xg_for - others.pre_xg_against) == q_sign)).sum())
         rnd = others.sample(len(ctx), random_state=int(q.match_id) % 1000) if len(ctx) else others.head(0)
         rflags = [is_relevant(r, q) for _, r in rnd.iterrows()]
         k = len(ctx)

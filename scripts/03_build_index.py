@@ -13,5 +13,5 @@ from retrieval import CaseIndex, load_cases  # noqa: E402
 df = load_cases(ROOT / "data" / "processed" / "cases.csv")
 idx = CaseIndex(ROOT / "data" / "chroma")
 idx.build(df)
-for name in ("full", "cv"):
+for name in ("full", "cv", "context"):
     print(name, "collection:", idx.client.get_collection(f"cases_{name}").count(), "cases")

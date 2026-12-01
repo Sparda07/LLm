@@ -41,7 +41,8 @@ ss.setdefault("messages", [{"role": "assistant", "content":
     "and I'll check what worked in similar past matches.\n\n"
     "*e.g. \"65', we're losing 0-1, playing 4-3-3, we can't create chances\"*"}])
 if "session" not in ss:
-    ss.session = ChatSession(index(), cases(), DEFAULT_MODEL, feature_set="cv", cv_dir=ROOT / "data" / "cv")
+    # 'auto': video team shape available -> compare shapes (360 matches); otherwise minute + score over all matches
+    ss.session = ChatSession(index(), cases(), DEFAULT_MODEL, feature_set="auto", cv_dir=ROOT / "data" / "cv")
 
 
 def show_evidence(ev: pd.DataFrame):

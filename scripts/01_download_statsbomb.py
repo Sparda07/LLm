@@ -13,19 +13,15 @@ from pathlib import Path
 BASE = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
 ROOT = Path(__file__).resolve().parents[1] / "data" / "raw" / "statsbomb"
 
-# (competition_id, season_id, label) -- all men's competitions with 360 freeze frames
-# (women's competitions excluded: different tactical/physical profile would mix two populations)
-COMPETITIONS = [
-    (43, 106, "FIFA World Cup 2022"),
-    (55, 43, "UEFA Euro 2020"),
-    (55, 282, "UEFA Euro 2024"),
-    (1267, 107, "African Cup of Nations 2023"),
-    (9, 281, "Bundesliga 2023/24"),
-    (11, 90, "La Liga 2020/21"),
-    (7, 108, "Ligue 1 2021/22"),
-    (7, 235, "Ligue 1 2022/23"),
-    (44, 107, "MLS 2023"),
-]
+def load_competitions() -> list[tuple[int, int, str, bool]]:
+    """ALL men's competitions in StatsBomb open data (with or without 360 frames).
+    Women's competitions are excluded: a different tactical/physical profile would mix two populations.
+    The list is also saved to data/raw/statsbomb/competitions.json for the case-base builder."""
+    dest = ROOT / "competitions.json"
+    fetch(f"{BASE}/competitions.json", dest)
+    comps = json.loads(dest.read_text(encoding="utf-8"))
+    return [(c["competition_id"], c["season_id"], f"{c['competition_name']} {c['season_name']}",
+             bool(c.get("match_available_360"))) for c in comps if c["competition_gender"] == "male"]
 
 
 def fetch(url: str, dest: Path, retries: int = 3) -> bool:
@@ -49,21 +45,24 @@ def fetch(url: str, dest: Path, retries: int = 3) -> bool:
 
 def main():
     all_ids = []
-    for comp, season, label in COMPETITIONS:
+    comps = load_competitions()
+    for comp, season, label, has360 in comps:
         dest = ROOT / "matches" / str(comp) / f"{season}.json"
         fetch(f"{BASE}/matches/{comp}/{season}.json", dest)
         matches = json.loads(dest.read_text(encoding="utf-8"))
-        print(f"{label}: {len(matches)} matches")
-        all_ids += [m["match_id"] for m in matches]
+        all_ids += [(m["match_id"], has360) for m in matches]
+    print(f"{len(comps)} men's competition-seasons, {len(all_ids)} matches "
+          f"({sum(h for _, h in all_ids)} with 360 data)")
 
     jobs = []
-    for mid in all_ids:
-        for kind in ("events", "lineups", "three-sixty"):
+    for mid, has360 in all_ids:
+        kinds = ("events", "lineups", "three-sixty") if has360 else ("events", "lineups")
+        for kind in kinds:
             jobs.append((f"{BASE}/{kind}/{mid}.json", ROOT / kind / f"{mid}.json"))
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         results = list(ex.map(lambda j: fetch(*j), jobs))
-    print(f"Downloaded/available: {sum(results)}/{len(jobs)} files for {len(all_ids)} matches")
+    print(f"Downloaded/available: {sum(results)}/{len(jobs)} files for {len(all_ids)} matches", flush=True)
 
 
 if __name__ == "__main__":

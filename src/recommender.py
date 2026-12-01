@@ -70,6 +70,9 @@ def game_state(goals_for: int, goals_against: int) -> str:
     return "losing" if goals_for < goals_against else ("drawing" if goals_for == goals_against else "winning")
 
 
+N_CONTROLS = 100   # no-change cases for the baseline (larger = more stable baseline; tested 30/60/100)
+
+
 def _stratified(index, state, feature_set, k_per_action, exclude_match, minute_window):
     """k nearest cases PER action type, so rare actions (formation changes) get the same chance
     to show evidence as the very common like-for-like substitutions."""
@@ -77,13 +80,23 @@ def _stratified(index, state, feature_set, k_per_action, exclude_match, minute_w
                           minute_window=minute_window, action_type=a) for a in ACTION_TEXT]
     parts = [p for p in parts if len(p)]
     iv = pd.concat(parts, ignore_index=True).sort_values("distance").reset_index(drop=True) if parts else pd.DataFrame()
-    ctrl = index.search(state, feature_set, k=2 * k_per_action, controls=True, exclude_match=exclude_match,
+    ctrl = index.search(state, feature_set, k=N_CONTROLS, controls=True, exclude_match=exclude_match,
                         minute_window=minute_window)
     return iv, ctrl
 
 
-def recommend(index: CaseIndex, state: dict, feature_set: str = "full", k_per_action: int = 15,
+def choose_feature_set(state: dict) -> str:
+    """Live use: team shape from video available -> 'cv' (360 matches); otherwise 'context' (all matches)."""
+    return "cv" if any(state.get(f"all_{k}") is not None for k in
+                       ("width", "depth", "centroid_x", "compactness", "line_height")) else "context"
+
+
+def recommend(index: CaseIndex, state: dict, feature_set: str = "full", k_per_action: int = 30,
               exclude_match: int | None = None, cases: pd.DataFrame | None = None) -> Recommendation:
+    if feature_set == "auto":
+        feature_set = choose_feature_set(state)
+    if cases is not None and getattr(index, "cases", None) is None:
+        index.attach_cases(cases)          # enables the fast in-memory 'context' search
     state = dict(state)
     state.setdefault("goal_diff", state["goals_for"] - state["goals_against"])
     state.setdefault("game_state", game_state(state["goals_for"], state["goals_against"]))

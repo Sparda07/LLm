@@ -15,6 +15,7 @@ Output: data/processed/cases.csv
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -34,9 +35,11 @@ MIN_AFTER = 8 * 60      # need at least 8 minutes of play after the decision poi
 CONTROL_MINUTES = range(50, 81, 5)   # candidate control points in the 2nd half
 CONTROL_CLEAR = 3 * 60  # no intervention by that team from 3 min before to 15 min after
 
-COMPETITIONS = {(43, 106): "World Cup 2022", (55, 43): "Euro 2020", (55, 282): "Euro 2024",
-                (1267, 107): "AFCON 2023", (9, 281): "Bundesliga 2023/24", (11, 90): "La Liga 2020/21",
-                (7, 108): "Ligue 1 2021/22", (7, 235): "Ligue 1 2022/23", (44, 107): "MLS 2023"}
+def load_competitions() -> dict:
+    """All men's competitions downloaded by 01_download_statsbomb.py: {(comp, season): label}."""
+    comps = json.loads((RAW / "competitions.json").read_text(encoding="utf-8"))
+    return {(c["competition_id"], c["season_id"]): f"{c['competition_name']} {c['season_name']}"
+            for c in comps if c["competition_gender"] == "male"}
 
 SHIFT_THRESHOLD = 1.0   # lineup attack score change needed to call a change attacking/defensive
 IMPROVE_XGD = 0.10      # without a goal, xG difference must rise by at least this to count as "improved"
@@ -200,6 +203,7 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
     xgd_post = (post["xg_for"] - post["xg_against"]) * norm_post
     row = {
         "match_id": ctx["mid"], "competition": ctx["label"], "match": ctx["match_name"],
+        "has_360": ctx["has_360"],   # False -> no player positions, team-shape features are empty
         "match_date": ctx["date"], "stage": ctx["stage"],
         "team": team, "opponent": ctx["opp"][team],
         "minute": t_state // 60,
@@ -236,6 +240,7 @@ def build_match(mid, meta, label) -> list[dict]:
         "date": meta.get("match_date"), "stage": meta.get("competition_stage", {}).get("name"),
         "opp": {teams[0]: teams[1], teams[1]: teams[0]},
         "final": {tm: score_before(events, tm, len(events)) for tm in teams},
+        "has_360": bool(frames),
     }
 
     # position a substitute played when he came on
@@ -340,13 +345,33 @@ def build_match(mid, meta, label) -> list[dict]:
     return rows
 
 
+def _build_safe(args):
+    mid, meta, label = args
+    try:
+        return build_match(mid, meta, label)
+    except Exception as e:          # one broken file must not stop 2,600 matches
+        print(f"  skipped match {mid}: {e}", flush=True)
+        return []
+
+
 def main():
+    from concurrent.futures import ProcessPoolExecutor
     OUT.mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for (comp, season), label in load_competitions().items():
+        mf = RAW / "matches" / str(comp) / f"{season}.json"
+        if not mf.exists():
+            continue
+        for m in json.loads(mf.read_text(encoding="utf-8")):
+            if (RAW / "events" / f"{m['match_id']}.json").exists():
+                jobs.append((m["match_id"], m, label))
+    print(f"building cases from {len(jobs)} matches on {os.cpu_count()} CPU cores ...", flush=True)
     rows = []
-    for (comp, season), label in COMPETITIONS.items():
-        matches = json.loads((RAW / "matches" / str(comp) / f"{season}.json").read_text(encoding="utf-8"))
-        for m in matches:
-            rows += build_match(m["match_id"], m, label)
+    with ProcessPoolExecutor() as ex:
+        for i, r in enumerate(ex.map(_build_safe, jobs, chunksize=4), 1):
+            rows += r
+            if i % 250 == 0:
+                print(f"  {i}/{len(jobs)} matches", flush=True)
     df = pd.DataFrame(rows)
 
     # outcome label: did the team's situation improve in the 15 minutes after?
@@ -357,7 +382,9 @@ def main():
     df.to_csv(OUT / "cases.csv", index=False)
 
     iv, ct = df[~df.is_control], df[df.is_control]
-    print(f"intervention cases: {len(iv)} | control cases: {len(ct)} | matches: {df.match_id.nunique()}")
+    print(f"intervention cases: {len(iv)} | control cases: {len(ct)} | matches: {df.match_id.nunique()} "
+          f"({df[df.has_360].match_id.nunique()} with 360 data)")
+    print(f"formation changes: {int(iv.formation_changed.sum())}")
     print("action classes:", iv.action_class.value_counts().to_dict())
     print("\nIMPROVED RATE  (intervention vs no-change control)")
     for name, mask_iv, mask_ct in [

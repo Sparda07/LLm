@@ -33,8 +33,20 @@ OUT = ROOT / "data" / "eval"
 OUT.mkdir(parents=True, exist_ok=True)
 
 
+N_NEW_QUERIES = 1000   # sample of 2nd-half decisions from matches WITHOUT 360 (keeps runtime reasonable)
+
+
 def run_backtest(idx, df, fset):
-    queries = df[(~df.is_control) & (df.minute >= 45)]
+    q_all = df[(~df.is_control) & (df.minute >= 45)]
+    if fset == "cv" and "has_360" in df:
+        queries = q_all[q_all.has_360]      # team shape exists only for 360 matches
+    elif "has_360" in df:
+        # all decisions from 360 matches (the same query set as before the data expansion -> fair comparison)
+        # + a fixed random sample from the newly added matches
+        q360, qnew = q_all[q_all.has_360], q_all[~q_all.has_360]
+        queries = pd.concat([q360, qnew.sample(min(N_NEW_QUERIES, len(qnew)), random_state=0)])
+    else:
+        queries = q_all
     rows = []
     for _, q in queries.iterrows():
         rec = recommend(idx, q.to_dict(), fset, exclude_match=int(q.match_id), cases=df)
@@ -42,7 +54,8 @@ def run_backtest(idx, df, fset):
         a = rec.actions.set_index("action_type") if len(rec.actions) else pd.DataFrame()
         best = rec.best or {}
         rows.append({
-            "case_id": q.case_id, "match_id": q.match_id, "struggling": q.struggling, "minute": q.minute,
+            "case_id": q.case_id, "match_id": q.match_id, "has_360": bool(q.get("has_360", True)),
+            "struggling": q.struggling, "minute": q.minute,
             "goal_diff": q.goal_diff, "action_taken": q.action_type, "improved": int(q.improved),
             # system prediction for the action actually taken
             "p_system": a.loc[q.action_type, "success_rate"] if q.action_type in a.index else np.nan,
@@ -98,7 +111,7 @@ SANITY = [  # (situation, what must hold)
 
 
 def main():
-    fsets = sys.argv[1:] or ["full", "cv"]
+    fsets = sys.argv[1:] or ["full", "cv", "context"]
     idx, df = CaseIndex(ROOT / "data" / "chroma"), load_cases(ROOT / "data" / "processed" / "cases.csv")
     metrics = {}
     for fset in fsets:

@@ -24,9 +24,11 @@ EVENT = ["pre_xg_for", "pre_xg_against", "pre_shots_for", "pre_shots_against",
 FEATURE_SETS = {
     "full": CONTEXT + EVENT + [f"ip_{f}" for f in SHAPE] + [f"op_{f}" for f in SHAPE],
     "cv": CONTEXT + [f"all_{f}" for f in SHAPE],
+    # only what a coach says in chat (minute + score): searches ALL matches, no imputed values
+    "context": CONTEXT,
 }
 META_COLS = ["case_id", "match_id", "match", "competition", "team", "opponent", "minute", "game_state",
-             "goal_diff", "gd_band", "is_control", "action_class", "action_type", "formation_before", "formation_after",
+             "goal_diff", "gd_band", "is_control", "has_360", "action_class", "action_type", "formation_before", "formation_after",
              "opp_formation", "subs_on", "subs_off", "improved", "delta_xgd", "post_goals_for",
              "post_goals_against", "struggling"]
 
@@ -72,7 +74,12 @@ class CaseIndex:
 
     # ------------------------------------------------------------ build
     def build(self, df: pd.DataFrame) -> None:
+        if "has_360" not in df:
+            df = df.assign(has_360=True)
+        full_df = df
         for name, cols in FEATURE_SETS.items():
+            # the 'cv' set compares team SHAPE, which only exists for matches with 360 data
+            df = full_df[full_df["has_360"]] if name == "cv" else full_df
             X = df[cols].astype(float)
             med, mu, sd = X.median(), X.mean(), X.std().replace(0, 1)
             self.scalers[name] = {"cols": cols, "median": med.to_dict(), "mean": mu.to_dict(), "std": sd.to_dict()}
@@ -84,8 +91,11 @@ class CaseIndex:
             col = self.client.create_collection(f"cases_{name}")  # default space = L2
             metas = [{k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()}
                      for r in df[META_COLS].to_dict("records")]
-            col.add(ids=df["case_id"].tolist(), embeddings=Z, metadatas=metas,
-                    documents=[describe(r) for _, r in df.iterrows()])
+            ids, docs = df["case_id"].tolist(), [describe(r) for _, r in df.iterrows()]
+            step = 5000                      # ChromaDB refuses batches above ~5,400 records
+            for i in range(0, len(ids), step):
+                col.add(ids=ids[i:i + step], embeddings=Z[i:i + step], metadatas=metas[i:i + step],
+                        documents=docs[i:i + step])
         (self.db_path / "scalers.json").write_text(json.dumps(self.scalers, indent=1))
 
     # ------------------------------------------------------------ query
@@ -99,10 +109,51 @@ class CaseIndex:
             out.append((float(v) - s["mean"][c]) / s["std"][c])
         return out
 
+    def attach_cases(self, df: pd.DataFrame) -> None:
+        """Keep the case table in memory: the 2-feature 'context' search is then done with pandas
+        (same ranking as the vector search, but milliseconds instead of ~10 s on 22k cases).
+        With only minute + score many cases tie on distance; ties are broken by a fixed hash of the case id,
+        i.e. a reproducible random order, so no season or league is favoured."""
+        self.cases = df.assign(_tie=pd.util.hash_pandas_object(df["case_id"], index=False).values).reset_index(drop=True)
+        # pre-computed z-scored matrices per feature set (exact brute-force kNN; ChromaDB's HNSW is approximate
+        # and its metadata-filtered queries take ~10 s each on 22k cases)
+        self._Z = {}
+        for name, s in self.scalers.items():
+            X = self.cases[s["cols"]].astype(float).fillna(pd.Series(s["median"]))
+            self._Z[name] = ((X - pd.Series(s["mean"])) / pd.Series(s["std"])).values
+
+    def _search_pandas(self, state, feature_set, k, controls, same_game_state, minute_window,
+                       exclude_match, action_type) -> pd.DataFrame:
+        d = self.cases
+        m = d["is_control"] == controls
+        if feature_set == "cv":
+            m &= d["has_360"]              # team shape exists only for matches with 360 data
+        if same_game_state and state.get("goal_diff") is not None:
+            m &= d["gd_band"] == gd_band(int(state["goal_diff"]))
+        if minute_window is not None and state.get("minute") is not None:
+            m &= d["minute"].between(int(state["minute"]) - minute_window, int(state["minute"]) + minute_window)
+        if exclude_match is not None:
+            m &= d["match_id"] != int(exclude_match)
+        if action_type:
+            m &= d["action_type"] == action_type
+        mask = m.values
+        if not mask.any():
+            return pd.DataFrame()
+        sub = d[mask]
+        q = np.array(self.vectorize(state, feature_set))
+        dist = np.sqrt(((self._Z[feature_set][mask] - q) ** 2).sum(axis=1))
+        top = sub.assign(distance=dist).sort_values(["distance", "_tie"]).head(k)
+        out = top[META_COLS + ["distance"]].reset_index(drop=True)
+        out["evidence"] = [describe(r) for _, r in top.iterrows()]
+        return out
+
     def search(self, state: dict, feature_set: str = "full", k: int = 30, controls: bool = False,
                same_game_state: bool = True, minute_window: int | None = 15,
                exclude_match: int | None = None, action_type: str | None = None) -> pd.DataFrame:
         """k most similar cases. Hard filters (metadata) first, then L2 similarity."""
+        if getattr(self, "cases", None) is not None:
+            return self._search_pandas(state, feature_set, k, controls, same_game_state, minute_window,
+                                       exclude_match, action_type)
         conds = [{"is_control": controls}]
         if action_type:
             conds.append({"action_type": action_type})

@@ -130,13 +130,15 @@ def live_video_features(cv_dir: Path) -> tuple[dict, str | None]:
     """Team shape of OUR team from the live video analysis, if configured.
 
     data/cv/live_match.json = {"clip": "SNGS-021", "our_side": "L"}  (L = defends the left end).
-    Without that file, the most recently processed clip is used with our_side = "L"."""
+    Without that file there is no live video: the system uses minute + score over all matches
+    (a random processed clip is not the coach's match, so it must not be used silently)."""
     cfg_file = cv_dir / "live_match.json"
     feats_dir = cv_dir / "features"
-    cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
-    files = sorted(feats_dir.glob("*.json"), key=lambda p: p.stat().st_mtime) if feats_dir.exists() else []
-    f = feats_dir / f"{cfg['clip']}.json" if cfg.get("clip") else (files[-1] if files else None)
-    if not f or not f.exists():
+    if not cfg_file.exists():
+        return {}, None
+    cfg = json.loads(cfg_file.read_text())
+    f = feats_dir / f"{cfg.get('clip')}.json"
+    if not f.exists():
         return {}, None
     teams = json.loads(f.read_text()).get("teams", {})
     side = cfg.get("our_side", "L")

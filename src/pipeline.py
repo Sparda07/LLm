@@ -30,7 +30,7 @@ SITUATION_KEYS = ("minute", "goals_for", "goals_against", "formation_before", "o
 
 class ChatSession:
     def __init__(self, index: CaseIndex, cases: pd.DataFrame, model: str = DEFAULT_MODEL,
-                 feature_set: str = "cv", cv_dir: Path | None = None, use_llm: bool | None = None,
+                 feature_set: str = "auto", cv_dir: Path | None = None, use_llm: bool | None = None,
                  exclude_match: int | None = None, shape_override: dict | None = None):
         self.index, self.cases, self.model, self.feature_set = index, cases, model, feature_set
         self.cv_dir, self.exclude_match, self.shape_override = cv_dir, exclude_match, shape_override
