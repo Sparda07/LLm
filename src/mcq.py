@@ -1,0 +1,114 @@
+"""Quick multiple-choice questions the assistant asks the coach about the last 15 minutes.
+
+Why: with only minute + score the system cannot tell which change works (backtest AUC 0.50); with
+the in-game statistics it can (AUC 0.65). A coach does not know xG numbers, but can answer
+"who has more of the ball?" in one click. Each answer is mapped to the real distribution of that
+statistic in the case base:
+    low  -> 17th percentile, mid -> 50th, high -> 83rd   (medians of the bottom / middle / top third)
+"Don't know" leaves the statistic OUT of the similarity search (never filled with an average).
+
+The same quantisation is used in the backtest to simulate a coach's answers from the true numbers.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+LEVEL_PCT = {"low": 17, "mid": 50, "high": 83}     # representative value of each third
+CUT_PCT = (33.3, 66.7)                              # thirds used to simulate answers in the backtest
+SKIP = "skip"
+
+# key, statistics it sets, (option level, English label, Bangla label)...
+QUESTIONS = [
+    {"key": "possession", "features": ["pre_possession"],
+     "en": "Who has had more of the ball in the last 15 minutes?",
+     "bn": "গত ১৫ মিনিটে বল কার দখলে বেশি ছিল?",
+     "options": [("high", "We have more", "আমাদের বেশি"), ("mid", "About equal", "প্রায় সমান"),
+                 ("low", "They have more", "ওদের বেশি")]},
+    {"key": "our_chances", "features": ["pre_xg_for", "pre_shots_for"],
+     "en": "How many goal chances are WE creating?",
+     "bn": "আমরা কতটা গোলের সুযোগ তৈরি করছি?",
+     "options": [("high", "Many", "অনেক"), ("mid", "Some", "কিছু"), ("low", "Almost none", "প্রায় কিছুই না")]},
+    {"key": "their_chances", "features": ["pre_xg_against", "pre_shots_against"],
+     "en": "How many chances are THEY creating against us?",
+     "bn": "ওরা আমাদের বিরুদ্ধে কতটা সুযোগ তৈরি করছে?",
+     "options": [("high", "Many", "অনেক"), ("mid", "Some", "কিছু"), ("low", "Almost none", "প্রায় কিছুই না")]},
+    {"key": "territory", "features": ["pre_field_tilt"],
+     "en": "Where is most of the play happening?",
+     "bn": "খেলা বেশিরভাগ মাঠের কোন অংশে হচ্ছে?",
+     "options": [("high", "In their half", "ওদের অর্ধে"), ("mid", "Midfield", "মাঝমাঠে"),
+                 ("low", "In our half", "আমাদের অর্ধে")]},
+    # PPDA: LOWER = more pressing, so "high press" maps to the LOW end of the statistic
+    {"key": "pressing", "features": ["pre_ppda_log"],
+     "en": "How high are WE pressing?",
+     "bn": "আমরা কতটা উঁচুতে প্রেস করছি?",
+     "options": [("low", "High press", "উঁচু প্রেস"), ("mid", "Medium", "মাঝারি"),
+                 ("high", "Sitting deep", "নিচে বসে আছি")]},
+]
+MCQ_FEATURES = [f for q in QUESTIONS for f in q["features"]]
+SKIP_LABEL = {"en": "Don't know", "bn": "জানি না"}
+FORMATION_Q = {"key": "formation", "en": "What is your current formation?", "bn": "আপনাদের এখনকার ফরমেশন কী?"}
+FORMATIONS = ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2", "4-1-4-1", "3-4-3"]
+UI = {
+    "en": {"intro": "To give a better recommendation, a few quick questions about the **last 15 minutes** "
+                    "(pick *Don't know* to skip any):",
+           "submit": "Get recommendation", "skip_all": "Skip questions"},
+    "bn": {"intro": "আরও ভালো পরামর্শের জন্য **গত ১৫ মিনিট** নিয়ে কয়েকটা দ্রুত প্রশ্ন "
+                    "(যেকোনোটা বাদ দিতে *জানি না* বাছুন):",
+           "submit": "পরামর্শ দাও", "skip_all": "প্রশ্ন বাদ দাও"},
+}
+
+
+class MCQ:
+    def __init__(self, cases: pd.DataFrame):
+        iv = cases[~cases["is_control"]]
+        self.level_value = {f: {lvl: float(np.nanpercentile(iv[f], p)) for lvl, p in LEVEL_PCT.items()}
+                            for f in MCQ_FEATURES}
+        self.cuts = {f: [float(np.nanpercentile(iv[f], p)) for p in CUT_PCT] for f in MCQ_FEATURES}
+
+    # ---------------------------------------------------------------- live use
+    @staticmethod
+    def questions(lang: str, need_formation: bool) -> list[dict]:
+        out = []
+        for q in QUESTIONS:
+            opts = [(lvl, en if lang == "en" else bn) for lvl, en, bn in q["options"]] + [(SKIP, SKIP_LABEL[lang])]
+            out.append({"key": q["key"], "text": q[lang], "options": opts})
+        if need_formation:
+            out.append({"key": "formation", "text": FORMATION_Q[lang],
+                        "options": [(f, f) for f in FORMATIONS] + [(SKIP, SKIP_LABEL[lang])]})
+        return out
+
+    def answers_to_state(self, answers: dict) -> dict:
+        """{'possession': 'high', 'our_chances': 'skip', ...} -> {feature: value} (skipped -> absent)."""
+        state = {}
+        for q in QUESTIONS:
+            lvl = answers.get(q["key"], SKIP)
+            if lvl in LEVEL_PCT:
+                for f in q["features"]:
+                    state[f] = self.level_value[f][lvl]
+        return state
+
+    @staticmethod
+    def describe(answers: dict) -> str:
+        """English text of the coach's answers, for the LLM context."""
+        parts = []
+        for q in QUESTIONS:
+            lvl = answers.get(q["key"], SKIP)
+            label = next((en for l, en, _ in q["options"] if l == lvl), None)
+            if label:
+                parts.append(f"{q['en']} -> {label}")
+        return "; ".join(parts)
+
+    # ---------------------------------------------------------------- backtest simulation
+    def simulate(self, row: dict) -> dict:
+        """What a coach would click, derived from the TRUE statistics of a historical situation."""
+        answers = {}
+        for q in QUESTIONS:
+            f = q["features"][0]                     # the question is judged on its main statistic
+            v = row.get(f)
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                answers[q["key"]] = SKIP
+                continue
+            lo, hi = self.cuts[f]
+            answers[q["key"]] = "low" if v <= lo else ("high" if v >= hi else "mid")
+        return answers

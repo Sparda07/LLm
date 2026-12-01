@@ -26,6 +26,7 @@ from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from mcq import MCQ  # noqa: E402
 from recommender import recommend  # noqa: E402
 from retrieval import CaseIndex, load_cases  # noqa: E402
 
@@ -48,8 +49,15 @@ def run_backtest(idx, df, fset):
     else:
         queries = q_all
     rows = []
+    mcq = MCQ(df) if fset == "mcq" else None
     for _, q in queries.iterrows():
-        rec = recommend(idx, q.to_dict(), fset, exclude_match=int(q.match_id), cases=df)
+        if mcq is not None:
+            # what the coach would click, simulated from the TRUE statistics (3 levels per question)
+            state = {k: q[k] for k in ("minute", "goals_for", "goals_against", "goal_diff", "game_state")}
+            state.update(mcq.answers_to_state(mcq.simulate(q.to_dict())))
+        else:
+            state = q.to_dict()
+        rec = recommend(idx, state, fset, exclude_match=int(q.match_id), cases=df)
         other = df[df.match_id != q.match_id]
         a = rec.actions.set_index("action_type") if len(rec.actions) else pd.DataFrame()
         best = rec.best or {}
@@ -111,9 +119,10 @@ SANITY = [  # (situation, what must hold)
 
 
 def main():
-    fsets = sys.argv[1:] or ["full", "cv", "context"]
+    fsets = sys.argv[1:] or ["full", "cv", "context", "mcq"]
     idx, df = CaseIndex(ROOT / "data" / "chroma"), load_cases(ROOT / "data" / "processed" / "cases.csv")
-    metrics = {}
+    # keep results of feature sets that are not re-run this time
+    metrics = json.loads((OUT / "metrics.json").read_text()) if (OUT / "metrics.json").exists() else {}
     for fset in fsets:
         bt = run_backtest(idx, df, fset)
         bt.to_csv(OUT / f"backtest_{fset}.csv", index=False)

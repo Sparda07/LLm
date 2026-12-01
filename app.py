@@ -41,8 +41,11 @@ ss.setdefault("messages", [{"role": "assistant", "content":
     "and I'll check what worked in similar past matches.\n\n"
     "*e.g. \"65', we're losing 0-1, playing 4-3-3, we can't create chances\"*"}])
 if "session" not in ss:
-    # 'auto': video team shape available -> compare shapes (360 matches); otherwise minute + score over all matches
-    ss.session = ChatSession(index(), cases(), DEFAULT_MODEL, feature_set="auto", cv_dir=ROOT / "data" / "cv")
+    # 'auto': video team shape available -> compare shapes (360 matches); otherwise minute + score over all matches,
+    # refined by the coach's answers to the quick multiple-choice questions
+    ss.session = ChatSession(index(), cases(), DEFAULT_MODEL, feature_set="auto", cv_dir=ROOT / "data" / "cv",
+                             ask_mcq=True)
+ss.setdefault("mcq_round", 0)
 
 
 def show_evidence(ev: pd.DataFrame):
@@ -74,8 +77,50 @@ def show_visuals(v: dict):
         st.pyplot(fig, clear_figure=True)
 
 
+def answer_reply(out: dict) -> dict:
+    reply = {"content": out["content"]}
+    if out["kind"] == "answer":
+        reply["evidence"] = out["evidence"]
+        reply["viz"] = viz_spec(out["rec"], ss.session.situation.get("formation_before"))
+    if out["kind"] == "mcq":
+        ss.mcq_round += 1
+        reply.update(mcq=out["questions"], ui=out["ui"], round=ss.mcq_round)
+    return reply
+
+
+def show_mcq(m: dict):
+    """Clickable quick questions. Only the latest unanswered set is active; answered sets show the choices."""
+    if m.get("answered"):
+        st.caption(m["answered"])
+        return
+    if m["round"] != ss.mcq_round:
+        return
+    ui = m["ui"]
+    with st.form(f"mcq_form_{m['round']}"):
+        picks = {}
+        for q in m["mcq"]:
+            values = [v for v, _ in q["options"]]
+            labels = dict(q["options"])
+            picks[q["key"]] = st.radio(q["text"], values, index=len(values) - 1, horizontal=True,
+                                       format_func=lambda v, lb=labels: lb[v], key=f"mcq_{m['round']}_{q['key']}")
+        c1, c2 = st.columns([1, 1])
+        go = c1.form_submit_button(ui["submit"], type="primary")
+        skip = c2.form_submit_button(ui["skip_all"])
+    if go or skip:
+        answers = picks if go else {q["key"]: "skip" for q in m["mcq"]}
+        chosen = [f"{q['text']} **{dict(q['options'])[answers[q['key']]]}**" for q in m["mcq"]
+                  if answers[q["key"]] != "skip"]
+        m["answered"] = " · ".join(chosen) if chosen else ui["skip_all"]
+        with st.spinner("Checking similar past matches..."):
+            out = ss.session.answer_mcq(answers)
+        ss.messages.append({"role": "assistant", **answer_reply(out)})
+        st.rerun()
+
+
 def show_message(m: dict):
     st.markdown(m["content"])
+    if m.get("mcq") is not None:
+        show_mcq(m)
     if m.get("viz") is not None:
         show_visuals(m["viz"])
     if m.get("evidence") is not None:
@@ -87,16 +132,9 @@ for m in ss.messages:
     with st.chat_message(m["role"]):
         show_message(m)
 
-if text := st.chat_input("Describe the situation or ask a follow-up..."):
+if text := st.chat_input("Describe the situation or ask a follow-up... / পরিস্থিতি লিখুন..."):
     ss.messages.append({"role": "user", "content": text})
-    with st.chat_message("user"):
-        st.markdown(text)
-    with st.chat_message("assistant"):
-        with st.spinner("Checking similar past matches..."):
-            out = ss.session.turn(text)
-        reply = {"content": out["content"]}
-        if out["kind"] == "answer":
-            reply["evidence"] = out["evidence"]
-            reply["viz"] = viz_spec(out["rec"], ss.session.situation.get("formation_before"))
-        show_message(reply)
-    ss.messages.append({"role": "assistant", **reply})
+    with st.spinner("Checking similar past matches..."):
+        out = ss.session.turn(text)
+    ss.messages.append({"role": "assistant", **answer_reply(out)})
+    st.rerun()

@@ -84,6 +84,8 @@ def build_context(rec: Recommendation) -> str:
     ]
     if s.get("problem"):
         lines.append(f"- Coach's description: \"{s['problem']}\"")
+    if s.get("coach_answers"):
+        lines.append(f"- Coach's answers about the last 15 minutes: {s['coach_answers']}")
     shape = {k: s.get(k) for k in ("all_width", "all_depth", "all_compactness", "all_line_height") if s.get(k) is not None}
     if shape:
         lines.append("- Team shape from video: " + ", ".join(f"{k[4:]}={v:.1f}" for k, v in shape.items()))

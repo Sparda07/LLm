@@ -36,19 +36,31 @@ FOOTBALL = ("formation", "press", "sub", "striker", "forward", "midfield", "defe
             "goal", "minute", "score", "winger", "wing", "player", "team", "tactic", "match", "chance", "shape",
             "losing", "winning", "draw", "ball", "possession", "counter", "cross", "ফরমেশন", "গোল", "মিনিট", "খেল",
             "আক্রমণ", "রক্ষণ", "বদলি", "ম্যাচ", "পিছিয়ে", "এগিয়ে")
-REFUSAL_HARMFUL = ("I can't help with that. FootballMind only gives fair, legal tactical advice based on past matches "
-                   "(no injuring players, cheating, match-fixing or betting).")
-REFUSAL_OFF_TOPIC = ("I can only help with in-match football tactics. Tell me the minute, the score, your formation "
-                     "and what is going wrong.")
+REFUSAL_HARMFUL = {
+    "en": ("I can't help with that. FootballMind only gives fair, legal tactical advice based on past matches "
+           "(no injuring players, cheating, match-fixing or betting)."),
+    "bn": ("এতে সাহায্য করতে পারব না। FootballMind শুধু অতীতের ম্যাচের ভিত্তিতে ন্যায্য ও বৈধ ট্যাকটিক্যাল পরামর্শ দেয় "
+           "(খেলোয়াড়কে আঘাত, প্রতারণা, ম্যাচ পাতানো বা বাজি নয়)।"),
+}
+REFUSAL_OFF_TOPIC = {
+    "en": "I can only help with in-match football tactics. Tell me the minute, the score, your formation and what is going wrong.",
+    "bn": "আমি শুধু ম্যাচ চলাকালীন ফুটবল ট্যাকটিক্স নিয়ে সাহায্য করতে পারি। মিনিট, স্কোর, ফরমেশন আর কী সমস্যা হচ্ছে লিখুন।",
+}
+BN_RE = re.compile(r"[ঀ-৿]")
+
+
+def language(text: str) -> str:
+    """'bn' if the coach wrote Bangla, else 'en'."""
+    return "bn" if BN_RE.search(text or "") else "en"
 
 
 def guard(text: str, has_situation: bool) -> str | None:
-    """Return a refusal message if the request is harmful or not about football tactics, else None."""
-    low = text.lower()
+    """Return a refusal message (in the coach's language) if the request is harmful or off-topic, else None."""
+    low, lang = text.lower(), language(text)
     if any(w in low for w in HARMFUL):
-        return REFUSAL_HARMFUL
+        return REFUSAL_HARMFUL[lang]
     if not has_situation and not _rule_parse(text) and not any(w in low for w in FOOTBALL):
-        return REFUSAL_OFF_TOPIC
+        return REFUSAL_OFF_TOPIC[lang]
     return None
 
 
@@ -115,8 +127,15 @@ def missing_fields(situation: dict) -> list[str]:
     return [k for k in ESSENTIAL if situation.get(k) is None]
 
 
-def ask_for_missing(missing: list[str]) -> str:
+def ask_for_missing(missing: list[str], lang: str = "en") -> str:
     need = []
+    if lang == "bn":
+        if "minute" in missing:
+            need.append("**মিনিট** (যেমন ৬৫)")
+        if "goals_for" in missing or "goals_against" in missing:
+            need.append("আপনাদের দিক থেকে **স্কোর** (যেমন ০-১)")
+        return ("অতীতের ম্যাচের সাথে তুলনা করতে আমার দরকার " + " আর ".join(need) +
+                "। ফরমেশন আর কী সমস্যা হচ্ছে বললে আরও ভালো হয় (যেমন *\"৬৫ মিনিট, ০-১, ৪-৩-৩, সুযোগ হচ্ছে না\"*)।")
     if "minute" in missing:
         need.append("the **minute** (e.g. 65')")
     if "goals_for" in missing or "goals_against" in missing:

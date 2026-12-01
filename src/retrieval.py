@@ -100,7 +100,7 @@ class CaseIndex:
 
     # ------------------------------------------------------------ query
     def vectorize(self, state: dict, feature_set: str) -> list[float]:
-        s = self.scalers[feature_set]
+        s = self.scalers["full" if feature_set == "mcq" else feature_set]
         out = []
         for c in s["cols"]:
             v = state.get(c)
@@ -140,8 +140,15 @@ class CaseIndex:
         if not mask.any():
             return pd.DataFrame()
         sub = d[mask]
-        q = np.array(self.vectorize(state, feature_set))
-        dist = np.sqrt(((self._Z[feature_set][mask] - q) ** 2).sum(axis=1))
+        if feature_set == "mcq":
+            # minute + score + ONLY the statistics the coach answered (skipped ones are left out, not imputed)
+            cols = FEATURE_SETS["full"]
+            use = [i for i, c in enumerate(cols) if c in CONTEXT or (c in EVENT and state.get(c) is not None)]
+            q = np.array(self.vectorize(state, "full"))[use]
+            dist = np.sqrt(((self._Z["full"][mask][:, use] - q) ** 2).sum(axis=1))
+        else:
+            q = np.array(self.vectorize(state, feature_set))
+            dist = np.sqrt(((self._Z[feature_set][mask] - q) ** 2).sum(axis=1))
         top = sub.assign(distance=dist).sort_values(["distance", "_tie"]).head(k)
         out = top[META_COLS + ["distance"]].reset_index(drop=True)
         out["evidence"] = [describe(r) for _, r in top.iterrows()]
@@ -151,6 +158,8 @@ class CaseIndex:
                same_game_state: bool = True, minute_window: int | None = 15,
                exclude_match: int | None = None, action_type: str | None = None) -> pd.DataFrame:
         """k most similar cases. Hard filters (metadata) first, then L2 similarity."""
+        if feature_set == "mcq" and getattr(self, "cases", None) is None:
+            raise ValueError("the 'mcq' search needs the case table: call attach_cases() or pass cases= to recommend()")
         if getattr(self, "cases", None) is not None:
             return self._search_pandas(state, feature_set, k, controls, same_game_state, minute_window,
                                        exclude_match, action_type)
