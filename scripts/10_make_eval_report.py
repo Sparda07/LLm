@@ -30,10 +30,83 @@ OUT = ROOT.parent / "Evaluation"
 OUT.mkdir(exist_ok=True)
 
 GREEN, AMBER, GREY = "#1f7a4d", "#d08c1a", "#8a948f"
-PREDICTORS = [("p_system", "FootballMind (retrieval + statistics)", GREEN),
-              ("p_no_change_similar", "Baseline: no-change rate in similar situations", AMBER),
+PREDICTORS = [("p_system", "FootballMind (action-specific, retrieved cases)", GREEN),
+              ("p_no_change_similar", "Ablation: retrieved situations only (no action info)", AMBER),
               ("p_action_avg", "Baseline: average success of that change", GREY),
               ("p_global", "Baseline: global average", "#c4cbc7")]
+FSETS = ("full", "cv", "context")
+V351 = EVAL / "v351"          # results before the data expansion (351 matches, before LLM fixes)
+
+
+def data_expansion_figure(path: Path) -> dict:
+    """Same queries answered with the 351-match and the 2,651-match case base (full features)."""
+    o, n = V351 / "backtest_full.csv", EVAL / "backtest_full.csv"
+    if not (o.exists() and n.exists()):
+        return {}
+    o, n = pd.read_csv(o), pd.read_csv(n)
+    common = set(o.case_id) & set(n.case_id)
+    res = {}
+    for tag, b in (("351 matches", o), ("2,651 matches", n)):
+        b = b[b.case_id.isin(common)].dropna(subset=["p_system"])
+        hi = b[b.p_system >= .7]
+        res[tag] = {"AUC": roc_auc_score(b.improved, b.p_system),
+                    "Accuracy": ((b.p_system >= .5).astype(int) == b.improved).mean(),
+                    "Right when ≥70% sure": hi.improved.mean(), "n": len(b)}
+    fig, ax = plt.subplots(figsize=(6.8, 3.6), dpi=150)
+    metrics_ = ["AUC", "Accuracy", "Right when ≥70% sure"]
+    x = np.arange(len(metrics_))
+    for i, (tag, colour) in enumerate((("351 matches", GREY), ("2,651 matches", GREEN))):
+        vals = [res[tag][m] for m in metrics_]
+        ax.bar(x + (i - .5) * .36, vals, .34, color=colour, label=f"{tag}")
+        for xi, v in zip(x, vals):
+            ax.text(xi + (i - .5) * .36, v + .01, f"{v:.3f}" if v < 1 else "", ha="center", fontsize=8)
+    ax.axhline(.5, ls="--", c="#1b2420", lw=1); ax.text(2.45, .505, "chance", fontsize=7)
+    ax.set_xticks(x, metrics_, fontsize=9); ax.set_ylim(.4, .85)
+    ax.set_title(f"Effect of expanding the case base (identical {res['351 matches']['n']} queries)",
+                 fontsize=10, fontweight="bold", loc="left")
+    ax.legend(fontsize=8, frameon=False, loc="upper left")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout(); fig.savefig(path); plt.close(fig)
+    return res
+
+
+def rag_before_after_figure(path: Path) -> bool:
+    o, n = V351 / "rag_eval.json", EVAL / "rag_eval.json"
+    if not (o.exists() and n.exists()):
+        return False
+    o, n = json.loads(o.read_text()), json.loads(n.read_text())
+    rows = [("Context Precision", "retrieval", "context_precision", 1), ("Context Recall@k", "retrieval", "context_recall_at_k", 1),
+            ("Faithfulness (numbers)", "generation", "faithfulness_numbers", 1),
+            ("Citation Accuracy", "generation", "citation_accuracy_supports_recommendation", 1),
+            ("Instruction Following", "generation", "instruction_following", 1),
+            ("Answer Relevance (/5)", "generation", "answer_relevance_1to5", 5),
+            ("Helpfulness (/5)", "generation", "helpfulness_1to5", 5),
+            ("Follow-up Relevance (/5)", "generation", "response_relevance_followups_1to5", 5),
+            ("Consistency (repeat)", "generation", "consistency_repeat_same_formation", 1),
+            ("Task Completion", "generation", "task_completion_rate", 1)]
+    fig, ax = plt.subplots(figsize=(7.2, 4.8), dpi=150)
+    y = np.arange(len(rows))[::-1]
+    for yi, (lab, g, k, scale) in zip(y, rows):
+        a, b = o.get(g, {}).get(k), n.get(g, {}).get(k)
+        if a is None or b is None:
+            continue
+        a, b = a / scale, b / scale
+        ax.plot([a, b], [yi, yi], color="#c4cbc7", lw=3, zorder=1)
+        ax.scatter([a], [yi], color=GREY, s=50, zorder=2); ax.scatter([b], [yi], color=GREEN, s=60, zorder=3)
+        ax.text(max(a, b) + .02, yi, f"{a * scale:.2f} → {b * scale:.2f}" if scale == 5 else f"{a:.0%} → {b:.0%}",
+                va="center", fontsize=7.5)
+    ax.set_yticks(y, [r[0] for r in rows], fontsize=8); ax.set_xlim(0, 1.25)
+    ax.set_xticks([0, .25, .5, .75, 1], ["0%", "25%", "50%", "75%", "100%"], fontsize=7.5)
+    ax.scatter([], [], color=GREY, label="Before (351 matches, first LLM setup)")
+    ax.scatter([], [], color=GREEN, label="After (2,651 matches, LLM fixes)")
+    ax.legend(fontsize=7.5, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=2)
+    ax.set_title("RAG evaluation: before vs after improvements", fontsize=10, fontweight="bold", loc="left")
+    ax.grid(axis="x", color="#e4e9e6", lw=.7)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout(); fig.savefig(path); plt.close(fig)
+    return True
 
 
 def load_json(p):
@@ -214,7 +287,7 @@ def pct(v):
 def main():
     metrics = load_json(EVAL / "metrics.json")
     rag = load_json(EVAL / "rag_eval.json")
-    bts = {fs: pd.read_csv(EVAL / f"backtest_{fs}.csv") for fs in ("full", "cv") if (EVAL / f"backtest_{fs}.csv").exists()}
+    bts = {fs: pd.read_csv(EVAL / f"backtest_{fs}.csv") for fs in FSETS if (EVAL / f"backtest_{fs}.csv").exists()}
 
     # ---- figures
     aucs, auc_rows = {}, []
@@ -231,6 +304,8 @@ def main():
     if "full" in bts:
         calibration_figure(bts["full"], bts.get("cv"), OUT / "calibration.png")
         advice_figure(bts["full"], OUT / "advice_outcome.png")
+    expansion = data_expansion_figure(OUT / "data_expansion.png")
+    rag_before_after_figure(OUT / "rag_before_after.png")
 
     wb = Workbook()
 
@@ -246,6 +321,14 @@ def main():
         # (group, metric, value, unit, how measured, what good looks like)
         ("1. Outcome prediction", "AUC (full features)", aucs.get("full", {}).get("p_system"), "0-1",
          "Leave-one-match-out on real 2nd-half tactical changes: predicted P(improve) vs what happened", "> 0.5; higher is better"),
+        ("1. Outcome prediction", "AUC (minute + score only)", aucs.get("context", {}).get("p_system"), "0-1",
+         "Same, using only what a coach types (minute and score), searching all 2,651 matches", "> 0.5"),
+        ("1. Outcome prediction", "AUC before data expansion (351 matches, same queries)", expansion.get("351 matches", {}).get("AUC"), "0-1",
+         "Identical queries answered with the old 351-match case base", "compare with the row below"),
+        ("1. Outcome prediction", "AUC after data expansion (2,651 matches, same queries)", expansion.get("2,651 matches", {}).get("AUC"), "0-1",
+         "Identical queries answered with the 2,651-match case base", "higher than the row above"),
+        ("1. Outcome prediction", "Accuracy after data expansion (same queries)", expansion.get("2,651 matches", {}).get("Accuracy"), "share",
+         "Predicted improve if P>=0.5", "before: " + str(round(expansion.get("351 matches", {}).get("Accuracy", np.nan), 3))),
         ("1. Outcome prediction", "AUC (CV features only)", aucs.get("cv", {}).get("p_system"), "0-1",
          "Same, using only minute, score and team shape (what video gives)", "> 0.5"),
         ("1. Outcome prediction", "Brier score (full)", full.get("p_system", {}).get("brier"), "0-1",
@@ -345,7 +428,7 @@ def main():
     # ---- 2. Prediction (backtest)
     ws = wb.create_sheet("Prediction (backtest)")
     r = 1
-    for fs, m in (("full", full), ("cv", cvm)):
+    for fs, m in (("full", full), ("cv", cvm), ("context", metrics.get("context", {}))):
         if not m:
             continue
         t = pd.DataFrame([{"Predictor": label, "Brier (lower=better)": m[col]["brier"],
@@ -381,6 +464,9 @@ def main():
     add_image(ws, OUT / "auc_comparison.png", "A31", 700)
     add_image(ws, OUT / "calibration.png", "A52", 470)
     add_image(ws, OUT / "advice_outcome.png", "J52", 560)
+    add_image(ws, OUT / "data_expansion.png", "A76", 600)
+    add_image(ws, OUT / "rag_before_after.png", "J76", 620)
+    add_image(ws, OUT / "roc_context.png", "A100", 520)
 
     # ---- 4. Sanity tests
     ws = wb.create_sheet("Sanity tests")
