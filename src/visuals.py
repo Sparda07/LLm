@@ -120,11 +120,18 @@ def options_figure(actions, baseline: dict):
     fig, ax = plt.subplots(figsize=(7.2, 0.62 * len(d) + 1.5), dpi=150)
     fig.patch.set_facecolor(CARD); ax.set_facecolor(CARD)   # readable in light AND dark theme
     colours = [LEVEL_COLOUR.get(l, "#9aa5a0") for l in d["confidence_level"]]
-    ax.barh(y, d["success_rate"] * 100, color=colours, height=0.58, zorder=2)
-    ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,
-                                                  (d["ci90_high"] - d["success_rate"]) * 100],
-                fmt="none", ecolor="#1b2420", elinewidth=1, capsize=3, alpha=.55, zorder=3)
-    base = baseline["rate"] * 100
+    use_model = "model_p" in d and "model_p" in baseline
+    bar = d["model_p"] if use_model else d["success_rate"]
+    ax.barh(y, bar * 100, color=colours, height=0.58, zorder=2)
+    if use_model:   # bar = model estimate; dot = rate in the retrieved past cases (with 90% interval)
+        ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,
+                                                      (d["ci90_high"] - d["success_rate"]) * 100],
+                    fmt="o", color="#1b2420", ms=4, elinewidth=1, capsize=3, alpha=.6, zorder=3)
+    else:
+        ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,
+                                                      (d["ci90_high"] - d["success_rate"]) * 100],
+                    fmt="none", ecolor="#1b2420", elinewidth=1, capsize=3, alpha=.55, zorder=3)
+    base = (baseline["model_p"] if use_model else baseline["rate"]) * 100
     ax.axvline(base, color="#1b2420", ls="--", lw=1.3, zorder=4)
     ax.text(base, -0.55, f" no change: {base:.0f}%", va="top", ha="left", fontsize=8.5,
             color="#1b2420", fontweight="bold", zorder=5)
@@ -132,10 +139,12 @@ def options_figure(actions, baseline: dict):
     labels = [f"{SHORT.get(a, a)}\n{int(k)}/{int(n)} improved" for a, k, n in
               zip(d["action_type"], d["n_improved"], d["n_cases"])]
     ax.set_yticks(y, labels, fontsize=8.5)
-    for yi, (rate, lvl) in enumerate(zip(d["success_rate"], d["confidence_level"])):
+    for yi, (rate, lvl) in enumerate(zip(bar, d["confidence_level"])):
         ax.text(1.5, yi, f"{rate * 100:.0f}%", va="center", ha="left", fontsize=8.5,
                 color="white" if lvl in ("high", "medium") else "#1b2420", fontweight="bold", zorder=5)
-    ax.set_xlim(0, 100); ax.set_xlabel("Improved in the next 15 minutes (%)", fontsize=9)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Chance of a better next 15 minutes (%) — bar: model estimate, dot: past similar cases"
+                  if use_model else "Improved in the next 15 minutes (%)", fontsize=8.5)
     ax.tick_params(axis="x", labelsize=8)
     ax.grid(axis="x", color="#d9e2dc", lw=.8, zorder=0)
     for s in ("top", "right", "left"):
@@ -144,6 +153,7 @@ def options_figure(actions, baseline: dict):
     ax.legend(handles, [f"{k} confidence" if k != "insufficient evidence" else k for k in LEVEL_COLOUR],
               fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.32 if len(d) < 4 else -0.18),
               ncol=4, frameon=False)
-    ax.set_title("What worked in similar past situations", fontsize=11, fontweight="bold", loc="left")
+    ax.set_title("Options compared with making no change" if use_model else "What worked in similar past situations",
+                 fontsize=11, fontweight="bold", loc="left")
     fig.tight_layout()
     return fig

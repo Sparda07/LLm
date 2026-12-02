@@ -57,7 +57,7 @@ def run_backtest(idx, df, fset):
             state.update(mcq.answers_to_state(mcq.simulate(q.to_dict())))
         else:
             state = q.to_dict()
-        rec = recommend(idx, state, fset, exclude_match=int(q.match_id), cases=df)
+        rec = recommend(idx, state, fset, exclude_match=int(q.match_id), cases=df, use_model=False)
         other = df[df.match_id != q.match_id]
         a = rec.actions.set_index("action_type") if len(rec.actions) else pd.DataFrame()
         best = rec.best or {}

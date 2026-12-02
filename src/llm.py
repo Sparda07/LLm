@@ -96,13 +96,20 @@ def build_context(rec: Recommendation) -> str:
     for n in rec.notes:
         lines.append(f"NOTE: {n}")
     b = rec.baseline
+    has_model = "model_p" in rec.actions
     lines += ["", f"BASELINE (similar situations where the team changed nothing): "
-                  f"{b['improved']}/{b['n']} improved, rate {b['rate']:.2f}", "", "RANKED ACTIONS (computed statistically)"]
+                  f"{b['improved']}/{b['n']} improved, rate {b['rate']:.2f}"
+                  + (f"; MODEL estimate if nothing changes: {b['model_p']:.0%}" if "model_p" in b else ""),
+              "", "RANKED ACTIONS (MODEL = probability from the trained model; EVIDENCE = similar past cases)"
+              if has_model else "RANKED ACTIONS (computed statistically)"]
     for _, a in rec.actions.iterrows():
+        model_txt = (f"MODEL: {a['model_p']:.0%} chance to improve ({a['model_uplift'] * 100:+.0f} points vs no change); "
+                     if has_model else "")
         lines.append(
-            f"- {a['action_text']} [{a['action_type']}]: {a['n_improved']}/{a['n_cases']} similar cases improved, "
-            f"success {a['success_rate']:.2f} (90% interval {a['ci90_low']:.2f}-{a['ci90_high']:.2f}), "
-            f"P(better than no change)={a['confidence']:.2f} -> confidence {a['confidence_level']}"
+            f"- {a['action_text']} [{a['action_type']}]: {model_txt}"
+            f"EVIDENCE: {a['n_improved']}/{a['n_cases']} similar cases improved "
+            f"(rate {a['success_rate']:.2f}, 90% interval {a['ci90_low']:.2f}-{a['ci90_high']:.2f}) "
+            f"-> confidence {a['confidence_level']}"
             + (f"; typical new formation {a['typical_new_formation']}" if isinstance(a.get("typical_new_formation"), str) else ""))
     lines += ["", f"EVIDENCE CASES (the {PER_ACTION} most similar per action)"]
     for _, e in evidence_list(rec).iterrows():
@@ -185,12 +192,16 @@ def bangla_summary(rec: Recommendation) -> str:
     form = f" (সাধারণত {tf} ফরমেশনে)" if isinstance(tf, str) else ""
     ev = evidence_list(rec)
     tags = " ".join(f"[{t}]" for t in ev[ev["action_type"] == best["action_type"]]["tag"])
+    model_line = (f"**মডেলের হিসাব:** এই পরিবর্তনে পরের ১৫ মিনিটে খেলা ভালো হওয়ার সম্ভাবনা {best['model_p']:.0%}, "
+                  f"কিছু না বদলালে {b['model_p']:.0%} ({best['model_uplift'] * 100:+.0f} পয়েন্ট)."
+                  if "model_p" in best and "model_p" in b else None)
+    lines += [f"**পরামর্শ:** {BN_ACTION.get(best['action_type'], best['action_type'])}{form}."]
+    if model_line:
+        lines.append(model_line)
     lines += [
-        f"**পরামর্শ:** {BN_ACTION.get(best['action_type'], best['action_type'])}{form}.",
-        f"**কারণ:** একই রকম {best['n_cases']}টি অতীত পরিস্থিতির {best['n_improved']}টিতে এই পরিবর্তনের পর "
+        f"**প্রমাণ:** একই রকম {best['n_cases']}টি অতীত পরিস্থিতির {best['n_improved']}টিতে এই পরিবর্তনের পর "
         f"পরের ১৫ মিনিটে দলের খেলা ভালো হয়েছিল (ম্যাচের ফল নয়); কিছু না বদলালে এই হার ছিল {b['rate']:.0%}. {tags}",
-        f"**আস্থা:** {BN_LEVEL.get(best['confidence_level'], best['confidence_level'])} — কিছু না করার চেয়ে ভালো হওয়ার "
-        f"সম্ভাবনা {best['confidence']:.2f}.",
+        f"**আস্থা:** {BN_LEVEL.get(best['confidence_level'], best['confidence_level'])}.",
     ]
     return "\n\n".join(lines)
 
@@ -231,10 +242,13 @@ def template_answer(rec: Recommendation) -> str:
             if r["action_type"] == best["action_type"] and bool(r["improved"])]
     tf = best.get("typical_new_formation")
     form = f" (most often to {tf})" if isinstance(tf, str) else ""
+    model_txt = (f"The model estimates a {best['model_p']:.0%} chance of a better next 15 minutes with this change, "
+                 f"vs {b['model_p']:.0%} with no change ({best['model_uplift'] * 100:+.0f} points). "
+                 if "model_p" in best and "model_p" in b else "")
     return (outlook + f"**Recommendation:** {best['action_text']}{form}.\n\n"
-            f"**Why:** in {best['n_improved']} of {best['n_cases']} similar past situations this improved the team's "
-            f"performance in the next 15 minutes (not the final result) {' '.join(tags)}; "
+            f"**Why:** {model_txt}In {best['n_improved']} of {best['n_cases']} similar past situations this improved the "
+            f"team's performance in the next 15 minutes (not the final result) {' '.join(tags)}; "
             f"teams that changed nothing improved {b['rate']:.0%} of the time.\n\n"
-            f"**Confidence:** {best['confidence_level']} — P(better than no change) = {best['confidence']:.2f}, "
-            f"success {best['success_rate']:.2f} (90% interval {best['ci90_low']:.2f}–{best['ci90_high']:.2f}).\n\n"
+            f"**Confidence:** {best['confidence_level']} — evidence rate {best['success_rate']:.2f} "
+            f"(90% interval {best['ci90_low']:.2f}–{best['ci90_high']:.2f}).\n\n"
             "**Caution:** based on observed outcomes after similar changes, not proof that the change caused them.")

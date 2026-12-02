@@ -145,6 +145,26 @@ def window_stats(events, team, t0, t1) -> dict:
     }
 
 
+RED = ("Red Card", "Second Yellow")
+
+
+def discipline_before(events, team, idx) -> tuple[int, int, int]:
+    """(red cards for team, red cards for opponent, substitutions already used by team) before position idx."""
+    rf = ra = subs = 0
+    for ev in events[:idx]:
+        if ev["period"] > 4:
+            continue
+        own = ev["team"]["name"] == team
+        card = (ev.get("foul_committed", {}).get("card", {}).get("name")
+                or ev.get("bad_behaviour", {}).get("card", {}).get("name"))
+        if card in RED:
+            if own: rf += 1
+            else: ra += 1
+        if own and ev["type"]["name"] == "Substitution":
+            subs += 1
+    return rf, ra, subs
+
+
 def score_before(events, team, idx) -> tuple[int, int]:
     """Score (for, against) from the events before position idx."""
     gf = ga = 0
@@ -195,6 +215,7 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
     if after_duration < MIN_AFTER:
         return None
     gf, ga = score_before(events, team, idx)
+    reds_for, reds_against, subs_used = discipline_before(events, team, idx)
     pre = window_stats(events, team, t_state - WINDOW, t_state)
     post = window_stats(events, team, t_after0, t_after0 + WINDOW)
     norm_pre = WINDOW / max(min(WINDOW, t_state), 1)   # scale counts to a full 15-min window
@@ -208,6 +229,10 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
         "team": team, "opponent": ctx["opp"][team],
         "minute": t_state // 60,
         "goals_for": gf, "goals_against": ga, "goal_diff": gf - ga,
+        "team_id": ctx["team_ids"].get(team), "is_home": int(ctx["team_ids"].get(team) == ctx["home_id"]),
+        "reds_for": reds_for, "reds_against": reds_against,
+        "man_diff": reds_against - reds_for,      # +1 = we have one player more on the pitch
+        "subs_used": subs_used,
         "game_state": "losing" if gf < ga else ("drawing" if gf == ga else "winning"),
         "pre_xg_for": pre["xg_for"] * norm_pre, "pre_xg_against": pre["xg_against"] * norm_pre,
         "pre_shots_for": pre["shots_for"] * norm_pre, "pre_shots_against": pre["shots_against"] * norm_pre,
@@ -240,6 +265,8 @@ def build_match(mid, meta, label) -> list[dict]:
         "date": meta.get("match_date"), "stage": meta.get("competition_stage", {}).get("name"),
         "opp": {teams[0]: teams[1], teams[1]: teams[0]},
         "final": {tm: score_before(events, tm, len(events)) for tm in teams},
+        "team_ids": {ev["team"]["name"]: ev["team"]["id"] for ev in events if ev["type"]["name"] == "Starting XI"},
+        "home_id": meta.get("home_team", {}).get("home_team_id"),
         "has_360": bool(frames),
     }
 
@@ -354,6 +381,27 @@ def _build_safe(args):
         return []
 
 
+def pre_match_elo(metas: list[dict], k: float = 20.0, home_adv: float = 60.0) -> dict:
+    """Pre-match Elo rating of both teams for every match: {(match_id, team_id): rating}.
+    Matches are processed in date order and a rating only uses EARLIER results (no leakage).
+    Goal-difference multiplier as in World Football Elo. Unknown teams start at 1500."""
+    rating, out = {}, {}
+    for m in sorted(metas, key=lambda m: (m.get("match_date") or "", m.get("kick_off") or "")):
+        h, a = m["home_team"]["home_team_id"], m["away_team"]["away_team_id"]
+        rh, ra = rating.get(h, 1500.0), rating.get(a, 1500.0)
+        out[(m["match_id"], h)], out[(m["match_id"], a)] = rh, ra
+        hs, as_ = m.get("home_score"), m.get("away_score")
+        if hs is None or as_ is None:
+            continue
+        exp_h = 1 / (1 + 10 ** ((ra - rh - home_adv) / 400))
+        res_h = 1.0 if hs > as_ else (0.5 if hs == as_ else 0.0)
+        gd = abs(hs - as_)
+        mult = 1.0 if gd <= 1 else (1.5 if gd == 2 else (11 + gd) / 8)
+        delta = k * mult * (res_h - exp_h)
+        rating[h], rating[a] = rh + delta, ra - delta
+    return out
+
+
 def main():
     from concurrent.futures import ProcessPoolExecutor
     OUT.mkdir(parents=True, exist_ok=True)
@@ -373,6 +421,14 @@ def main():
             if i % 250 == 0:
                 print(f"  {i}/{len(jobs)} matches", flush=True)
     df = pd.DataFrame(rows)
+
+    # team strength: pre-match Elo of the team and of the opponent (only earlier results are used)
+    elo = pre_match_elo([meta for _, meta, _ in jobs])
+    team_pairs = {mid: (meta["home_team"]["home_team_id"], meta["away_team"]["away_team_id"]) for mid, meta, _ in jobs}
+    opp_id = [team_pairs[m][1] if t == team_pairs[m][0] else team_pairs[m][0] for m, t in zip(df["match_id"], df["team_id"])]
+    df["elo_team"] = [elo.get((m, t), 1500.0) for m, t in zip(df["match_id"], df["team_id"])]
+    df["elo_opp"] = [elo.get((m, o), 1500.0) for m, o in zip(df["match_id"], opp_id)]
+    df["elo_diff"] = df["elo_team"] - df["elo_opp"]
 
     # outcome label: did the team's situation improve in the 15 minutes after?
     df["goal_diff_after"] = df["post_goals_for"] - df["post_goals_against"]

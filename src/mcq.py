@@ -46,6 +46,17 @@ QUESTIONS = [
                  ("high", "Sitting deep", "নিচে বসে আছি")]},
 ]
 MCQ_FEATURES = [f for q in QUESTIONS for f in q["features"]]
+
+# questions whose answer IS the value (no percentile mapping): strong signals a coach knows instantly
+DIRECT_QUESTIONS = [
+    {"key": "red_cards", "feature": "man_diff",
+     "en": "Any red cards?", "bn": "কোনো লাল কার্ড হয়েছে?",
+     "options": [(-1, "We are a player down", "আমরা একজন কম"), (0, "No red cards", "কোনো লাল কার্ড নেই"),
+                 (1, "They are a player down", "ওরা একজন কম")]},
+    {"key": "venue", "feature": "is_home",
+     "en": "Where are you playing?", "bn": "কোথায় খেলছেন?",
+     "options": [(1, "Home", "নিজেদের মাঠে"), (0, "Away", "প্রতিপক্ষের মাঠে")]},
+]
 SKIP_LABEL = {"en": "Don't know", "bn": "জানি না"}
 FORMATION_Q = {"key": "formation", "en": "What is your current formation?", "bn": "আপনাদের এখনকার ফরমেশন কী?"}
 FORMATIONS = ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2", "4-1-4-1", "3-4-3"]
@@ -70,7 +81,7 @@ class MCQ:
     @staticmethod
     def questions(lang: str, need_formation: bool) -> list[dict]:
         out = []
-        for q in QUESTIONS:
+        for q in QUESTIONS + DIRECT_QUESTIONS:
             opts = [(lvl, en if lang == "en" else bn) for lvl, en, bn in q["options"]] + [(SKIP, SKIP_LABEL[lang])]
             out.append({"key": q["key"], "text": q[lang], "options": opts})
         if need_formation:
@@ -86,13 +97,17 @@ class MCQ:
             if lvl in LEVEL_PCT:
                 for f in q["features"]:
                     state[f] = self.level_value[f][lvl]
+        for q in DIRECT_QUESTIONS:
+            v = answers.get(q["key"], SKIP)
+            if v != SKIP and v is not None:
+                state[q["feature"]] = float(v)
         return state
 
     @staticmethod
     def describe(answers: dict) -> str:
         """English text of the coach's answers, for the LLM context."""
         parts = []
-        for q in QUESTIONS:
+        for q in QUESTIONS + DIRECT_QUESTIONS:
             lvl = answers.get(q["key"], SKIP)
             label = next((en for l, en, _ in q["options"] if l == lvl), None)
             if label:
@@ -111,4 +126,7 @@ class MCQ:
                 continue
             lo, hi = self.cuts[f]
             answers[q["key"]] = "low" if v <= lo else ("high" if v >= hi else "mid")
+        for q in DIRECT_QUESTIONS:                   # a coach knows these exactly
+            v = row.get(q["feature"])
+            answers[q["key"]] = SKIP if v is None or (isinstance(v, float) and np.isnan(v)) else int(max(-1, min(1, v)))
         return answers

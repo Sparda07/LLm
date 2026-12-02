@@ -221,7 +221,7 @@ def eval_retrieval(idx, df) -> dict:
     by_id = df.set_index("case_id")
     rows = []
     for _, q in qs.iterrows():
-        rec = recommend(idx, q.to_dict(), "full", exclude_match=int(q.match_id), cases=df)
+        rec = recommend(idx, q.to_dict(), "full", exclude_match=int(q.match_id), cases=df, use_model=False)
         ctx = evidence_list(rec).sort_values("distance")
         flags = [is_relevant(by_id.loc[c], q) for c in ctx.case_id]
         others = iv[iv.match_id != q.match_id]

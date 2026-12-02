@@ -21,8 +21,11 @@ SHAPE = ["width", "depth", "centroid_x", "compactness", "line_height"]
 CONTEXT = ["minute", "goal_diff"]
 EVENT = ["pre_xg_for", "pre_xg_against", "pre_shots_for", "pre_shots_against",
          "pre_possession", "pre_field_tilt", "pre_ppda_log"]
+# match context beyond minute/score: numbers on the pitch (red cards), team strength (pre-match Elo,
+# earlier results only), home advantage, substitutions already used
+EXTRA = ["man_diff", "elo_diff", "is_home", "subs_used"]
 FEATURE_SETS = {
-    "full": CONTEXT + EVENT + [f"ip_{f}" for f in SHAPE] + [f"op_{f}" for f in SHAPE],
+    "full": CONTEXT + EVENT + EXTRA + [f"ip_{f}" for f in SHAPE] + [f"op_{f}" for f in SHAPE],
     "cv": CONTEXT + [f"all_{f}" for f in SHAPE],
     # only what a coach says in chat (minute + score): searches ALL matches, no imputed values
     "context": CONTEXT,
@@ -143,7 +146,8 @@ class CaseIndex:
         if feature_set == "mcq":
             # minute + score + ONLY the statistics the coach answered (skipped ones are left out, not imputed)
             cols = FEATURE_SETS["full"]
-            use = [i for i, c in enumerate(cols) if c in CONTEXT or (c in EVENT and state.get(c) is not None)]
+            use = [i for i, c in enumerate(cols)
+                   if c in CONTEXT or (c in EVENT + EXTRA and state.get(c) is not None)]
             q = np.array(self.vectorize(state, "full"))[use]
             dist = np.sqrt(((self._Z["full"][mask][:, use] - q) ** 2).sum(axis=1))
         else:

@@ -41,6 +41,30 @@ LADDER = [("context", "Minute + score only\n(what the coach types)"),
           ("full", "+ exact match statistics\n(upper bound)")]
 
 
+def uplift_figure(path: Path) -> dict:
+    """Retrieval statistics vs the trained uplift model, for full statistics and for the coach's inputs."""
+    full, live = load_json(EVAL / "uplift_metrics.json"), load_json(EVAL / "uplift_live_metrics.json")
+    if not full or not live:
+        return {}
+    groups = [("Full match statistics", full["retrieval (current system)"], full["uplift model"]),
+              ("Coach's quick answers (app)", live["retrieval with MCQ (current app)"], live["live uplift model (all questions answered)"])]
+    fig, ax = plt.subplots(figsize=(6.8, 3.6), dpi=150)
+    x = np.arange(len(groups))
+    for i, (lab, colour) in enumerate((("Retrieval statistics", GREY), ("Uplift model (gradient boosting)", GREEN))):
+        vals = [g[1 + i]["auc"] for g in groups]
+        ax.bar(x + (i - .5) * .36, vals, .34, color=colour, label=lab)
+        for xi, v, g in zip(x, vals, groups):
+            ax.text(xi + (i - .5) * .36, v + .005, f"{v:.3f}\nacc {g[1 + i]['accuracy']:.1%}", ha="center", fontsize=7.5)
+    ax.axhline(.5, ls="--", c="#1b2420", lw=1)
+    ax.set_xticks(x, [g[0] for g in groups], fontsize=9); ax.set_ylim(.45, .78); ax.set_ylabel("AUC (leave-match-out)")
+    ax.set_title("Effect of the uplift model", fontsize=10.5, fontweight="bold", loc="left")
+    ax.legend(fontsize=8, frameon=False, loc="upper right")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout(); fig.savefig(path); plt.close(fig)
+    return {"full": full, "live": live}
+
+
 def ladder_figure(bts: dict, path: Path) -> list:
     """How much each kind of information adds (AUC with 95% bootstrap CI)."""
     rows = []
@@ -338,6 +362,7 @@ def main():
         advice_figure(bts["full"], OUT / "advice_outcome.png")
     expansion = data_expansion_figure(OUT / "data_expansion.png")
     ladder = ladder_figure(bts, OUT / "information_ladder.png")
+    upl = uplift_figure(OUT / "uplift_model.png")
     rag_before_after_figure(OUT / "rag_before_after.png")
 
     wb = Workbook()
@@ -354,6 +379,12 @@ def main():
         # (group, metric, value, unit, how measured, what good looks like)
         ("1. Outcome prediction", "AUC (full features)", aucs.get("full", {}).get("p_system"), "0-1",
          "Leave-one-match-out on real 2nd-half tactical changes: predicted P(improve) vs what happened", "> 0.5; higher is better"),
+        ("1. Outcome prediction", "AUC uplift model, full statistics", upl.get("full", {}).get("uplift model", {}).get("auc"), "0-1",
+         "Gradient-boosting S-learner, leave-match-out (5 groups)", "retrieval: " + str(round(upl.get("full", {}).get("retrieval (current system)", {}).get("auc", np.nan), 3))),
+        ("1. Outcome prediction", "Accuracy uplift model, full statistics", upl.get("full", {}).get("uplift model", {}).get("accuracy"), "share",
+         "Predicted improve if P>=0.5", "retrieval: " + str(round(upl.get("full", {}).get("retrieval (current system)", {}).get("accuracy", np.nan), 3))),
+        ("1. Outcome prediction", "AUC live uplift model (coach inputs, used in the app)", upl.get("live", {}).get("live uplift model (all questions answered)", {}).get("auc"), "0-1",
+         "Only minute, score, quick answers, red cards, home/away", "retrieval with MCQ: " + str(round(upl.get("live", {}).get("retrieval with MCQ (current app)", {}).get("auc", np.nan), 3))),
         ("1. Outcome prediction", "AUC with the 5 quick questions (MCQ, simulated)", aucs.get("mcq", {}).get("p_system"), "0-1",
          "Coach answers 5 one-click questions (3 levels each); answers simulated from the true statistics", "close to the full-statistics AUC"),
         ("1. Outcome prediction", "AUC (minute + score only)", aucs.get("context", {}).get("p_system"), "0-1",
@@ -503,6 +534,7 @@ def main():
     add_image(ws, OUT / "rag_before_after.png", "J76", 620)
     add_image(ws, OUT / "roc_context.png", "A100", 520)
     add_image(ws, OUT / "information_ladder.png", "J100", 620)
+    add_image(ws, OUT / "uplift_model.png", "J124", 600)
     add_image(ws, OUT / "roc_mcq.png", "A124", 520)
 
     # ---- 4. Sanity tests
