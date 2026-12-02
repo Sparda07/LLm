@@ -16,7 +16,11 @@ from pathlib import Path
 
 import pandas as pd
 
-CHAT_DIR = Path(__file__).resolve().parents[1] / "data" / "chats"
+import os
+
+# FOOTBALLMIND_CHAT_DIR: a separate folder for a shared copy of the app (so other people's chats
+# do not mix with your own history)
+CHAT_DIR = Path(os.environ.get("FOOTBALLMIND_CHAT_DIR") or Path(__file__).resolve().parents[1] / "data" / "chats")
 
 
 def new_id() -> str:
