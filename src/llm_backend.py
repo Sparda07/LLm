@@ -17,7 +17,7 @@ OLLAMA_URL = "http://localhost:11434/api/chat"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 BACKEND = "groq" if GROQ_KEY else "ollama"
-DEFAULT_MODEL = (os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile") if BACKEND == "groq"
+DEFAULT_MODEL = (os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b") if BACKEND == "groq"
                  else os.environ.get("FOOTBALLMIND_MODEL", "qwen2.5:7b"))
 
 
@@ -77,6 +77,11 @@ def _groq(messages, model, max_tokens, on_text, json_mode, timeout):
             "stream": on_text is not None}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
+    # reasoning models: answer directly (no hidden "thinking" that would use up the token budget)
+    if "qwen3" in model:
+        body["reasoning_effort"] = "none"
+    elif "gpt-oss" in model:
+        body.update(reasoning_effort="low", include_reasoning=False, max_tokens=max_tokens + 400)
     req = urllib.request.Request(GROQ_URL, data=json.dumps(body).encode(), headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {GROQ_KEY}", "User-Agent": "FootballMind/1.0"})
     try:
