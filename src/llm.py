@@ -1,4 +1,4 @@
-"""LLM layer (RAG generation) via a local Ollama server.
+"""LLM layer (RAG generation) via a local Ollama server (or Groq online, see llm_backend.py).
 
 The LLM receives ONLY: the match situation, the statistically ranked actions with their confidence,
 and the retrieved evidence cases (tagged C1, C2, ...). It must cite cases and must not invent numbers.
@@ -7,14 +7,9 @@ so the system still works (and serves as the "no-LLM" ablation in the evaluation
 """
 from __future__ import annotations
 
-import json
-import os
-import urllib.request
-
+import llm_backend
+from llm_backend import DEFAULT_MODEL
 from recommender import Recommendation
-
-OLLAMA_URL = "http://localhost:11434/api/chat"
-DEFAULT_MODEL = os.environ.get("FOOTBALLMIND_MODEL", "qwen2.5:7b")
 PER_ACTION = 3   # evidence cases shown per action type
 
 
@@ -135,34 +130,7 @@ def ask_llm(rec: Recommendation, question: str = "What should we change now?",
     else:
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": build_context(rec) + f"\n\nCOACH'S QUESTION: {question}"}]
-    body = json.dumps({"model": model, "messages": messages, "stream": on_text is not None,
-                       # keep the model in memory between questions (default unloads after 5 min -> slow first answer)
-                       "keep_alive": "60m",
-                       # 4096-token context fits the evidence bundle; cap the answer length for speed
-                       # temperature 0: same evidence -> same answer (consistency); seed fixed as well
-                       # repeat_penalty: greedy decoding of a 7B model can loop on one word
-                       "options": {"temperature": 0, "seed": 42, "repeat_penalty": 1.15,
-                                   "num_ctx": 4096, "num_predict": 350}}).encode()
-    req = urllib.request.Request(OLLAMA_URL, data=body, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            if on_text is None:
-                return json.loads(r.read())["message"]["content"]
-            text = ""
-            for line in r:                         # Ollama streams one JSON object per line
-                if not line.strip():
-                    continue
-                chunk = json.loads(line)
-                text += chunk.get("message", {}).get("content", "")
-                on_text(text)
-                if chunk.get("done"):
-                    break
-            return text
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            raise RuntimeError(f"Ollama is running but model '{model}' is not downloaded. "
-                               f"Run: ollama pull {model}") from e
-        raise
+    return llm_backend.complete(messages, model=model, max_tokens=350, on_text=on_text, timeout=timeout)
 
 
 BN_ACTION = {
@@ -221,11 +189,8 @@ def ensure_citations(answer: str, rec: Recommendation) -> str:
 
 
 def ollama_available() -> bool:
-    try:
-        urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2)
-        return True
-    except Exception:
-        return False
+    """Is an LLM reachable (local Ollama, or Groq when GROQ_API_KEY is set)?"""
+    return llm_backend.available()
 
 
 def template_answer(rec: Recommendation) -> str:

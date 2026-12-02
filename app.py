@@ -95,6 +95,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .fm-chip:hover { border-color: var(--fm-accent-line); transform: translateY(-1px); }
 .fm-chip:nth-child(1) { animation-delay: .15s; } .fm-chip:nth-child(2) { animation-delay: .25s; }
 .fm-chip:nth-child(3) { animation-delay: .35s; } .fm-chip:nth-child(4) { animation-delay: .45s; }
+.fm-chip:nth-child(5) { animation-delay: .55s; }
 .fm-chip b { color: var(--fm-accent); }
 .fm-section { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 18px 0 6px;
               animation: fm-fade .6s .5s both; }
@@ -420,6 +421,7 @@ with head:
       <span class="fm-chip"><b>{n_cases:,}</b> past situations</span>
       <span class="fm-chip">Confidence vs <b>no change</b></span>
       <span class="fm-chip">English · বাংলা</span>
+      <span class="fm-chip">Data: <b>StatsBomb</b> Open Data</span>
     </div>""")
 with reset:
     if st.button("New chat", icon=":material/add_comment:", width="stretch"):

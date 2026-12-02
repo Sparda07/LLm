@@ -90,17 +90,14 @@ def _rule_parse(text: str) -> dict:
     return out
 
 
-def _llm_parse(text: str, model: str, url: str = "http://localhost:11434/api/chat") -> dict:
+def _llm_parse(text: str, model: str) -> dict:
     prompt = ("Extract the football match situation from the coach's message. Reply with JSON only: "
               '{"minute": int|null, "goals_for": int|null, "goals_against": int|null, '
               '"formation_before": "e.g. 4-3-3"|null, "opp_formation": string|null}. '
               "goals_for = the coach's team. Use null when not stated.\n\nMessage: " + text)
-    body = json.dumps({"model": model, "stream": False, "format": "json",
-                       "messages": [{"role": "user", "content": prompt}],
-                       "options": {"temperature": 0, "num_predict": 80}}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        raw = json.loads(json.loads(r.read())["message"]["content"])
+    import llm_backend
+    raw = json.loads(llm_backend.complete([{"role": "user", "content": prompt}], model=model,
+                                          max_tokens=80, json_mode=True, timeout=120))
     out = {}
     for k in ("minute", "goals_for", "goals_against"):
         if isinstance(raw.get(k), (int, float)):

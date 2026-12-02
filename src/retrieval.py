@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import chromadb
 import numpy as np
 import pandas as pd
 
@@ -80,9 +79,17 @@ def describe(r) -> str:
 class CaseIndex:
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
-        self.client = chromadb.PersistentClient(path=str(self.db_path))
+        self._client = None          # ChromaDB is opened only when needed (build / vector search without
+                                     # attached cases); the app searches in memory and never needs it
         scaler_file = self.db_path / "scalers.json"
         self.scalers = json.loads(scaler_file.read_text()) if scaler_file.exists() else {}
+
+    @property
+    def client(self):
+        if self._client is None:
+            import chromadb
+            self._client = chromadb.PersistentClient(path=str(self.db_path))
+        return self._client
 
     # ------------------------------------------------------------ build
     def build(self, df: pd.DataFrame) -> None:
