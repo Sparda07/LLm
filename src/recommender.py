@@ -133,6 +133,18 @@ def apply_uplift_model(actions: pd.DataFrame, baseline: dict, state: dict):
     return actions, baseline
 
 
+def target_formation(iv: pd.DataFrame, action: str, current: str | None):
+    """Most common NEW formation among successful past changes of this type, never the coach's current
+    formation; cases that started from the same formation as the coach are preferred."""
+    g = iv[(iv["action_type"] == action) & iv["improved"].astype(bool)
+           & (iv["formation_before"] != iv["formation_after"]) & (iv["formation_after"] != "unknown")]
+    if current:
+        g = g[g["formation_after"] != current]
+        same = g[g["formation_before"] == current]
+        g = same if len(same) else g
+    return g["formation_after"].mode().iloc[0] if len(g) else None
+
+
 def recommend(index: CaseIndex, state: dict, feature_set: str = "full", k_per_action: int = 30,
               exclude_match: int | None = None, cases: pd.DataFrame | None = None,
               use_model: bool = True) -> Recommendation:
@@ -153,6 +165,8 @@ def recommend(index: CaseIndex, state: dict, feature_set: str = "full", k_per_ac
     actions, baseline = rank_actions(iv, ctrl)
     if len(actions):
         actions["action_text"] = actions["action_type"].map(ACTION_TEXT).fillna(actions["action_type"])
+        actions["typical_new_formation"] = [target_formation(iv, a, state.get("formation_before"))
+                                            if a.startswith("shape_change") else None for a in actions["action_type"]]
         if use_model:
             actions, baseline = apply_uplift_model(actions, baseline, state)
     if len(iv) and (iv["goal_diff"] != state["goal_diff"]).any():

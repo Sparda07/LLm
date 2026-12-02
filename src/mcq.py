@@ -44,6 +44,11 @@ QUESTIONS = [
      "bn": "আমরা কতটা উঁচুতে প্রেস করছি?",
      "options": [("low", "High press", "উঁচু প্রেস"), ("mid", "Medium", "মাঝারি"),
                  ("high", "Sitting deep", "নিচে বসে আছি")]},
+    # momentum: territory in the last 5 minutes only (who is on top RIGHT NOW)
+    {"key": "momentum", "features": ["m5_field_tilt"],
+     "en": "Who has been on top in the LAST 5 minutes?",
+     "bn": "শেষ ৫ মিনিটে কারা চাপ দিচ্ছে?",
+     "options": [("high", "We are", "আমরা"), ("mid", "Even", "সমান সমান"), ("low", "They are", "ওরা")]},
 ]
 MCQ_FEATURES = [f for q in QUESTIONS for f in q["features"]]
 
@@ -56,6 +61,22 @@ DIRECT_QUESTIONS = [
     {"key": "venue", "feature": "is_home",
      "en": "Where are you playing?", "bn": "কোথায় খেলছেন?",
      "options": [(1, "Home", "নিজেদের মাঠে"), (0, "Away", "প্রতিপক্ষের মাঠে")]},
+    # 'extra': optional details, shown folded in the app
+    {"key": "yellows", "feature": "yellows_for", "clip": (0, 2), "extra": True,
+     "en": "How many of OUR players are on a yellow card?", "bn": "আমাদের কয়জন খেলোয়াড় হলুদ কার্ড পেয়েছে?",
+     "options": [(0, "None", "কেউ না"), (1, "One", "একজন"), (2, "Two or more", "দুই বা বেশি")]},
+    {"key": "last_goal", "feature": "last_goal", "extra": True,
+     "en": "Who scored the last goal?", "bn": "শেষ গোলটা কে করেছে?",
+     "options": [(1, "We did", "আমরা"), (-1, "They did", "ওরা"), (0, "No goals yet", "এখনো গোল হয়নি")]},
+    {"key": "lost_lead", "feature": "lost_lead", "clip": (0, 1), "extra": True,
+     "en": "Were you leading earlier and lost the lead?", "bn": "আগে এগিয়ে ছিলেন, পরে লিড হারিয়েছেন?",
+     "options": [(1, "Yes", "হ্যাঁ"), (0, "No", "না")]},
+    {"key": "opp_back", "feature": "opp_back", "clip": (3, 4), "extra": True,
+     "en": "How many defenders does the opponent play at the back?", "bn": "প্রতিপক্ষ পেছনে কয়জন ডিফেন্ডার খেলাচ্ছে?",
+     "options": [(4, "Back four", "চারজন"), (3, "Back three / five", "তিনজন / পাঁচজন")]},
+    {"key": "knockout", "feature": "is_knockout", "clip": (0, 1), "extra": True,
+     "en": "Is this a knockout match?", "bn": "এটা কি নকআউট ম্যাচ?",
+     "options": [(1, "Yes, knockout", "হ্যাঁ, নকআউট"), (0, "No, league / group", "না, লিগ / গ্রুপ")]},
 ]
 SKIP_LABEL = {"en": "Don't know", "bn": "জানি না"}
 FORMATION_Q = {"key": "formation", "en": "What is your current formation?", "bn": "আপনাদের এখনকার ফরমেশন কী?"}
@@ -63,10 +84,10 @@ FORMATIONS = ["4-3-3", "4-2-3-1", "4-4-2", "3-5-2", "4-1-4-1", "3-4-3"]
 UI = {
     "en": {"intro": "To give a better recommendation, a few quick questions about the **last 15 minutes** "
                     "(pick *Don't know* to skip any):",
-           "submit": "Get recommendation", "skip_all": "Skip questions"},
+           "submit": "Get recommendation", "skip_all": "Skip questions", "more": "More match details (optional)"},
     "bn": {"intro": "আরও ভালো পরামর্শের জন্য **গত ১৫ মিনিট** নিয়ে কয়েকটা দ্রুত প্রশ্ন "
                     "(যেকোনোটা বাদ দিতে *জানি না* বাছুন):",
-           "submit": "পরামর্শ দাও", "skip_all": "প্রশ্ন বাদ দাও"},
+           "submit": "পরামর্শ দাও", "skip_all": "প্রশ্ন বাদ দাও", "more": "ম্যাচের আরও তথ্য (ঐচ্ছিক)"},
 }
 
 
@@ -83,7 +104,7 @@ class MCQ:
         out = []
         for q in QUESTIONS + DIRECT_QUESTIONS:
             opts = [(lvl, en if lang == "en" else bn) for lvl, en, bn in q["options"]] + [(SKIP, SKIP_LABEL[lang])]
-            out.append({"key": q["key"], "text": q[lang], "options": opts})
+            out.append({"key": q["key"], "text": q[lang], "options": opts, "extra": q.get("extra", False)})
         if need_formation:
             out.append({"key": "formation", "text": FORMATION_Q[lang],
                         "options": [(f, f) for f in FORMATIONS] + [(SKIP, SKIP_LABEL[lang])]})
@@ -101,6 +122,8 @@ class MCQ:
             v = answers.get(q["key"], SKIP)
             if v != SKIP and v is not None:
                 state[q["feature"]] = float(v)
+                if q["key"] == "last_goal" and v == 0:     # no goals yet -> a lead cannot have been lost
+                    state.setdefault("lost_lead", 0.0)
         return state
 
     @staticmethod
@@ -128,5 +151,6 @@ class MCQ:
             answers[q["key"]] = "low" if v <= lo else ("high" if v >= hi else "mid")
         for q in DIRECT_QUESTIONS:                   # a coach knows these exactly
             v = row.get(q["feature"])
-            answers[q["key"]] = SKIP if v is None or (isinstance(v, float) and np.isnan(v)) else int(max(-1, min(1, v)))
+            lo, hi = q.get("clip", (-1, 1))
+            answers[q["key"]] = SKIP if v is None or (isinstance(v, float) and np.isnan(v)) else int(max(lo, min(hi, v)))
         return answers

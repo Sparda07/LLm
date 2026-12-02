@@ -21,19 +21,27 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.model_selection import GroupKFold
 
+# momentum: who is on top right now, who scored last, lead lost
+MOMENTUM = ["m5_xg_for", "m5_xg_against", "m5_field_tilt", "last_goal", "mins_since_goal", "lost_lead"]
+# cards and opponent: players on a yellow, opponent's back line, knockout match
+CONTEXT2 = ["yellows_for", "yellows_against", "opp_back", "is_knockout"]
 SHAPE = ["width", "depth", "centroid_x", "compactness", "line_height"]
 STATE = (["minute", "goal_diff", "pre_xg_for", "pre_xg_against", "pre_shots_for", "pre_shots_against",
           "pre_possession", "pre_field_tilt", "pre_ppda_log", "man_diff", "elo_diff", "is_home", "subs_used"]
-         + [f"all_{f}" for f in SHAPE])
+         + MOMENTUM + CONTEXT2 + [f"all_{f}" for f in SHAPE])
 ACTIONS = ["no_change", "shape_change_attacking", "shape_change_defensive", "shape_change_neutral",
            "subs_only_attacking", "subs_only_defensive", "subs_only_neutral"]
-ACTION_FEATS = ["action_code", "formation_changed", "attacking_shift", "n_subs"]
+# action description, incl. WHO is substituted: minutes played by the players taken off (fatigue),
+# position change of the swap, forwards / defenders brought on
+ACTION_FEATS = ["action_code", "formation_changed", "attacking_shift", "n_subs",
+                "off_minutes", "sub_rank_change", "fw_on", "def_on"]
 FEATURES = STATE + ACTION_FEATS
 # LIVE model: only what the coach can give in the app (minute, score, the quick questions, red cards, venue).
 # A model trained on features the app never has (Elo, team shape...) gets NaN at prediction time and
 # extrapolates badly (train/serve mismatch), so the app uses this model.
 LIVE_STATE = ["minute", "goal_diff", "pre_possession", "pre_xg_for", "pre_shots_for", "pre_xg_against",
-              "pre_shots_against", "pre_field_tilt", "pre_ppda_log", "man_diff", "is_home"]
+              "pre_shots_against", "pre_field_tilt", "pre_ppda_log", "m5_field_tilt", "man_diff", "is_home",
+              "yellows_for", "last_goal", "lost_lead", "opp_back", "is_knockout"]
 MODEL_FILE = Path(__file__).resolve().parents[1] / "data" / "models" / "uplift.joblib"
 LIVE_MODEL_FILE = Path(__file__).resolve().parents[1] / "data" / "models" / "uplift_live.joblib"
 
@@ -53,9 +61,8 @@ def design(df: pd.DataFrame, state_cols=None) -> pd.DataFrame:
     for c in state_cols:
         X[c] = pd.to_numeric(df[c], errors="coerce") if c in df else np.nan
     X["action_code"] = df["action_type"].map({a: i for i, a in enumerate(ACTIONS)}).fillna(0).astype(int)
-    X["formation_changed"] = df["formation_changed"].astype(float)
-    X["attacking_shift"] = df["attacking_shift"].astype(float)
-    X["n_subs"] = df["n_subs"].astype(float)
+    for c in ACTION_FEATS[1:]:
+        X[c] = pd.to_numeric(df[c], errors="coerce").astype(float) if c in df else np.nan
     return X[state_cols + ACTION_FEATS]
 
 
@@ -85,9 +92,9 @@ class UpliftModel:
     def defaults(df: pd.DataFrame) -> dict:
         """Typical action features of each action type (used to ask 'what if we did X?')."""
         g = df.groupby("action_type")
+        med = {c: g[c].median() for c in ACTION_FEATS[2:] if c in df}
         return {a: {"formation_changed": float(a.startswith("shape_change")),
-                    "attacking_shift": float(g["attacking_shift"].median().get(a, 0.0)),
-                    "n_subs": float(g["n_subs"].median().get(a, 0.0))} for a in ACTIONS}
+                    **{c: float(m.get(a, 0.0)) for c, m in med.items()}} for a in ACTIONS}
 
     @classmethod
     def fit(cls, df: pd.DataFrame, state_cols=None) -> "UpliftModel":
@@ -101,7 +108,7 @@ class UpliftModel:
         rows = []
         for a in actions:
             r = {c: (np.nan if state.get(c) is None else state.get(c)) for c in self.state_cols}
-            r.update(action_type=a, **self.action_defaults.get(a, {"formation_changed": 0.0, "attacking_shift": 0.0, "n_subs": 0.0}))
+            r.update(action_type=a, **self.action_defaults.get(a, {}))
             rows.append(r)
         X = design(pd.DataFrame(rows), self.state_cols)
         p = self.clf.predict_proba(X)[:, 1]

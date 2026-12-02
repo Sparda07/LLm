@@ -22,9 +22,12 @@ from scipy.optimize import linear_sum_assignment  # noqa: E402
 
 L, W = 105, 68                       # metres
 GRASS, LINE = "#2f7d4f", "#e8f3ec"
-CARD = "#f7faf8"                      # figure background (figures are images: they do not follow the app theme)
+# dark card to match the app's dark theme (figures are images: they do not follow the theme by themselves)
+CARD, INK, MUTED, GRID = "#111a16", "#e4ede8", "#9db3a7", "#26342d"
 BEFORE, AFTER, MOVED = "#cfd8d3", "#ffffff", "#ffc94d"
-LEVEL_COLOUR = {"high": "#1f7a4d", "medium": "#d08c1a", "low": "#9aa5a0", "insufficient evidence": "#d3d9d6"}
+LEVEL_COLOUR = {"high": "#22c06a", "medium": "#e0a030", "low": "#5d6b64", "insufficient evidence": "#36423c"}
+RC = {"text.color": INK, "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": INK,
+      "axes.edgecolor": GRID, "legend.labelcolor": INK}
 SHORT = {
     "shape_change_attacking": "Formation change, more attacking",
     "shape_change_defensive": "Formation change, more defensive",
@@ -80,6 +83,11 @@ def formation_change_figure(before: str | None, after: str | None, note: str | N
     if parse_formation(after) is None:
         return None
     a = formation_positions(after)
+    with plt.rc_context(RC):
+        return _formation_change(before, after, note, a)
+
+
+def _formation_change(before, after, note, a):
     fig, ax = plt.subplots(figsize=(7.2, 4.9), dpi=150)
     fig.patch.set_facecolor(CARD)   # solid light card: readable in light AND dark theme
     _pitch(ax)
@@ -102,8 +110,8 @@ def formation_change_figure(before: str | None, after: str | None, note: str | N
         _players(ax, a, AFTER)
         title = f"Keep the {after} shape" if before == after else f"Recommended shape: {after}"
         sub = (note + ". " if note else "") + "Attacking direction →"
-    ax.text(L / 2, -7.5, title, ha="center", va="bottom", fontsize=13, fontweight="bold", color="#1b2420")
-    ax.text(L / 2, W + 6.5, sub, ha="center", va="top", fontsize=9, color="#4d5c55")
+    ax.text(L / 2, -7.5, title, ha="center", va="bottom", fontsize=13, fontweight="bold", color=INK)
+    ax.text(L / 2, W + 6.5, sub, ha="center", va="top", fontsize=9, color=MUTED)
     ax.set_ylim(W + 9, -10)
     fig.tight_layout()
     return fig
@@ -115,6 +123,11 @@ def options_figure(actions, baseline: dict):
     against the no-change baseline (dashed line)."""
     if actions is None or not len(actions):
         return None
+    with plt.rc_context(RC):
+        return _options(actions, baseline)
+
+
+def _options(actions, baseline):
     d = actions.iloc[::-1]                                  # best on top
     y = np.arange(len(d))
     fig, ax = plt.subplots(figsize=(7.2, 0.62 * len(d) + 1.5), dpi=150)
@@ -126,27 +139,27 @@ def options_figure(actions, baseline: dict):
     if use_model:   # bar = model estimate; dot = rate in the retrieved past cases (with 90% interval)
         ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,
                                                       (d["ci90_high"] - d["success_rate"]) * 100],
-                    fmt="o", color="#1b2420", ms=4, elinewidth=1, capsize=3, alpha=.6, zorder=3)
+                    fmt="o", color=INK, ms=4, elinewidth=1, capsize=3, alpha=.6, zorder=3)
     else:
         ax.errorbar(d["success_rate"] * 100, y, xerr=[(d["success_rate"] - d["ci90_low"]) * 100,
                                                       (d["ci90_high"] - d["success_rate"]) * 100],
-                    fmt="none", ecolor="#1b2420", elinewidth=1, capsize=3, alpha=.55, zorder=3)
+                    fmt="none", ecolor=INK, elinewidth=1, capsize=3, alpha=.55, zorder=3)
     base = (baseline["model_p"] if use_model else baseline["rate"]) * 100
-    ax.axvline(base, color="#1b2420", ls="--", lw=1.3, zorder=4)
+    ax.axvline(base, color=INK, ls="--", lw=1.3, zorder=4)
     ax.text(base, -0.55, f" no change: {base:.0f}%", va="top", ha="left", fontsize=8.5,
-            color="#1b2420", fontweight="bold", zorder=5)
+            color=INK, fontweight="bold", zorder=5)
     ax.set_ylim(-0.95, len(d) - 0.45)
     labels = [f"{SHORT.get(a, a)}\n{int(k)}/{int(n)} improved" for a, k, n in
               zip(d["action_type"], d["n_improved"], d["n_cases"])]
     ax.set_yticks(y, labels, fontsize=8.5)
     for yi, (rate, lvl) in enumerate(zip(bar, d["confidence_level"])):
         ax.text(1.5, yi, f"{rate * 100:.0f}%", va="center", ha="left", fontsize=8.5,
-                color="white" if lvl in ("high", "medium") else "#1b2420", fontweight="bold", zorder=5)
+                color="#08120d" if lvl in ("high", "medium") else INK, fontweight="bold", zorder=5)
     ax.set_xlim(0, 100)
     ax.set_xlabel("Chance of a better next 15 minutes (%) — bar: model estimate, dot: past similar cases"
                   if use_model else "Improved in the next 15 minutes (%)", fontsize=8.5)
     ax.tick_params(axis="x", labelsize=8)
-    ax.grid(axis="x", color="#d9e2dc", lw=.8, zorder=0)
+    ax.grid(axis="x", color=GRID, lw=.8, zorder=0)
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in LEVEL_COLOUR.values()]

@@ -42,10 +42,19 @@ def gd_band(goal_diff: int) -> int:
     return int(max(-3, min(3, goal_diff)))
 
 
+KNOCKOUT_STAGES = {"Round of 16", "Quarter-finals", "Semi-finals", "Final", "3rd Place Final",
+                   "Play-offs - Semi-Finals", "Championship - Final", "1st Round"}
+
+
 def load_cases(path: str | Path) -> pd.DataFrame:
     df = pd.read_csv(path)
     df["pre_ppda_log"] = np.log1p(df["pre_ppda"].clip(upper=50))  # PPDA is heavy-tailed
     df["gd_band"] = df["goal_diff"].map(gd_band)
+    # opponent's back line from its formation code (StatsBomb writes back-5 systems as 3-x-x) -> 3 or 4
+    first = pd.to_numeric(df["opp_formation"].astype(str).str[0], errors="coerce")
+    df["opp_back"] = first.where(first.isin([3, 4, 5])).replace(5, 3)
+    # knockout match: a draw is not enough / leads to extra time, so teams take different risks
+    df["is_knockout"] = df["stage"].isin(KNOCKOUT_STAGES).astype(int)
     for c in ("subs_on", "subs_off"):
         df[c] = df[c].fillna("")
     return df

@@ -96,7 +96,22 @@ class ChatSession:
         self.thread += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
         return {"kind": "followup", "content": reply, "rec": self.rec, "context": build_context(self.rec)}
 
-    def _recommend(self, text: str) -> dict:
+    # ------------------------------------------------------------------ chat history
+    def snapshot(self) -> dict:
+        """Everything needed to continue this conversation later (JSON-safe)."""
+        return {"situation": self.situation, "lang": self.lang, "mcq_answers": self.mcq_answers,
+                "pending_text": self.pending_text, "thread": self.thread, "has_rec": self.rec is not None}
+
+    def restore(self, snap: dict) -> None:
+        """Continue a saved conversation: state back, recommendation rebuilt (deterministic, no LLM call)."""
+        self.situation = dict(snap.get("situation") or {})
+        self.lang, self.mcq_answers = snap.get("lang", "en"), dict(snap.get("mcq_answers") or {})
+        self.pending_text, self.thread = snap.get("pending_text"), list(snap.get("thread") or [])
+        if snap.get("has_rec") and not missing_fields(self.situation):
+            state, fset = self._state(self.pending_text or "")
+            self.rec = recommend(self.index, state, fset, exclude_match=self.exclude_match, cases=self.cases)
+
+    def _state(self, text: str) -> tuple[dict, str]:
         state = {k: self.situation.get(k) for k in SITUATION_KEYS}
         state["problem"] = text
         state.update(self._shape())
@@ -108,6 +123,10 @@ class ChatSession:
                 state["coach_answers"] = MCQ.describe(self.mcq_answers)
                 if fset == "auto" and not any(k.startswith("all_") for k in state):
                     fset = "mcq"
+        return state, fset
+
+    def _recommend(self, text: str) -> dict:
+        state, fset = self._state(text)
         self.rec = recommend(self.index, state, fset, exclude_match=self.exclude_match, cases=self.cases)
         reply, source, llm_error = None, "template", None
         # Bangla: the reliable Bangla summary is shown first (instantly), the LLM details stream below it

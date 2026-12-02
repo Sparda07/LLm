@@ -1,0 +1,100 @@
+"""Chat history: every conversation is saved as one JSON file in data/chats/ (local only, never pushed —
+data/ is git-ignored). The app lists them, opens them again and lets the coach continue where they stopped.
+
+Saved per chat: the messages exactly as shown (text, quick questions, figures as PNG, evidence table),
+the quick-question round, and the session state (situation, language, answers, follow-up thread) so the
+recommendation can be rebuilt when the chat is continued.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import time
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+
+import pandas as pd
+
+CHAT_DIR = Path(__file__).resolve().parents[1] / "data" / "chats"
+
+
+def new_id() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+# ---------------------------------------------------------------- (de)serialising one message
+def _df_out(df):
+    return None if df is None else json.loads(df.to_json(orient="records", force_ascii=False))
+
+
+def _df_in(rows):
+    return None if rows is None else pd.read_json(StringIO(json.dumps(rows)), orient="records")
+
+
+def _msg_out(m: dict) -> dict:
+    out = {k: v for k, v in m.items() if k not in ("evidence", "viz")}
+    if m.get("evidence") is not None:
+        out["evidence"] = _df_out(m["evidence"])
+    if m.get("viz") is not None:
+        v = m["viz"]
+        out["viz"] = {"actions": _df_out(v.get("actions")),
+                      "baseline": {k: float(x) for k, x in (v.get("baseline") or {}).items()},
+                      "before": v.get("before"), "after": v.get("after"), "note": v.get("note"),
+                      "png": [base64.b64encode(p).decode() for p in v.get("png", [])]}
+    return out
+
+
+def _msg_in(m: dict) -> dict:
+    out = dict(m)
+    if m.get("evidence") is not None:
+        out["evidence"] = _df_in(m["evidence"])
+    if m.get("viz") is not None:
+        v = dict(m["viz"])
+        v["actions"] = _df_in(v["actions"])
+        v["png"] = [base64.b64decode(p) for p in v.get("png", [])]
+        out["viz"] = v
+    return out
+
+
+# ---------------------------------------------------------------- files
+def title_of(messages: list[dict]) -> str:
+    first = next((m["content"] for m in messages if m["role"] == "user"), "New chat")
+    return first if len(first) <= 60 else first[:57] + "…"
+
+
+def save(chat_id: str, messages: list[dict], mcq_round: int, session_state: dict) -> None:
+    """Write the chat (only once the coach has said something)."""
+    if not any(m["role"] == "user" for m in messages):
+        return
+    CHAT_DIR.mkdir(parents=True, exist_ok=True)
+    path = CHAT_DIR / f"{chat_id}.json"
+    created = json.loads(path.read_text(encoding="utf-8"))["created"] if path.exists() else time.time()
+    doc = {"id": chat_id, "title": title_of(messages), "created": created, "updated": time.time(),
+           "mcq_round": mcq_round, "session": session_state, "messages": [_msg_out(m) for m in messages]}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(path)                    # atomic: a crash never leaves a half-written chat
+
+
+def load(chat_id: str) -> dict:
+    doc = json.loads((CHAT_DIR / f"{chat_id}.json").read_text(encoding="utf-8"))
+    doc["messages"] = [_msg_in(m) for m in doc["messages"]]
+    return doc
+
+
+def list_chats() -> list[dict]:
+    """Newest first: id, title, updated time, number of coach messages."""
+    out = []
+    for p in CHAT_DIR.glob("*.json") if CHAT_DIR.exists() else []:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        out.append({"id": d["id"], "title": d["title"], "updated": d["updated"],
+                    "n_user": sum(m["role"] == "user" for m in d["messages"])})
+    return sorted(out, key=lambda c: c["updated"], reverse=True)
+
+
+def delete(chat_id: str) -> None:
+    (CHAT_DIR / f"{chat_id}.json").unlink(missing_ok=True)

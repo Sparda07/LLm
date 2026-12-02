@@ -165,6 +165,37 @@ def discipline_before(events, team, idx) -> tuple[int, int, int]:
     return rf, ra, subs
 
 
+def history_before(events, team, idx, t_state) -> dict:
+    """Momentum + bookings before position idx: who scored last and when, whether a lead was lost,
+    and how many players of each team are currently on a yellow card (a booked defender cannot press)."""
+    gd = max_lead = last = 0
+    t_last = None
+    booked = {True: set(), False: set()}
+    for ev in events[:idx]:
+        if ev["period"] > 4:
+            continue
+        own = ev["team"]["name"] == team
+        typ = ev["type"]["name"]
+        if (typ == "Shot" and ev["shot"]["outcome"]["name"] == "Goal") or typ == "Own Goal For":
+            gd += 1 if own else -1
+            last, t_last = (1 if own else -1), t_sec(ev)
+            max_lead = max(max_lead, gd)
+        pid = ev.get("player", {}).get("id")
+        card = (ev.get("foul_committed", {}).get("card", {}).get("name")
+                or ev.get("bad_behaviour", {}).get("card", {}).get("name"))
+        if pid and card == "Yellow Card":
+            booked[own].add(pid)
+        elif pid and (card in RED or typ == "Substitution"):   # sent off or substituted: no longer at risk
+            booked[own].discard(pid)
+    return {"yellows_for": len(booked[True]), "yellows_against": len(booked[False]),
+            "last_goal": last,                                  # +1 we scored last, -1 they did, 0 no goals yet
+            "mins_since_goal": round((t_state - (t_last if t_last is not None else 0)) / 60, 1),
+            "lost_lead": int(max_lead > 0 and gd <= 0)}
+
+
+MOMENTUM = 5 * 60     # short window: who is on top RIGHT NOW (vs the 15-minute state window)
+
+
 def score_before(events, team, idx) -> tuple[int, int]:
     """Score (for, against) from the events before position idx."""
     gf = ga = 0
@@ -217,7 +248,9 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
     gf, ga = score_before(events, team, idx)
     reds_for, reds_against, subs_used = discipline_before(events, team, idx)
     pre = window_stats(events, team, t_state - WINDOW, t_state)
+    m5 = window_stats(events, team, t_state - MOMENTUM, t_state)
     post = window_stats(events, team, t_after0, t_after0 + WINDOW)
+    norm_m5 = MOMENTUM / max(min(MOMENTUM, t_state), 1)
     norm_pre = WINDOW / max(min(WINDOW, t_state), 1)   # scale counts to a full 15-min window
     norm_post = WINDOW / max(after_duration, 1)
     xgd_pre = (pre["xg_for"] - pre["xg_against"]) * norm_pre
@@ -237,6 +270,9 @@ def make_row(ctx, team, t_state, t_after0, idx, extra) -> dict | None:
         "pre_xg_for": pre["xg_for"] * norm_pre, "pre_xg_against": pre["xg_against"] * norm_pre,
         "pre_shots_for": pre["shots_for"] * norm_pre, "pre_shots_against": pre["shots_against"] * norm_pre,
         "pre_possession": pre["possession"], "pre_field_tilt": pre["field_tilt"], "pre_ppda": pre["ppda"],
+        "m5_xg_for": m5["xg_for"] * norm_m5, "m5_xg_against": m5["xg_against"] * norm_m5,
+        "m5_field_tilt": m5["field_tilt"],
+        **history_before(events, team, idx, t_state),
         **shape_window(events, frames_by_id, team, t_state - WINDOW, t_state),
         "post_minutes": round(after_duration / 60, 1),
         "post_xg_for": post["xg_for"] * norm_post, "post_xg_against": post["xg_against"] * norm_post,
@@ -283,12 +319,16 @@ def build_match(mid, meta, label) -> list[dict]:
     timeline = {tm: [] for tm in teams}
     lineup = {tm: {} for tm in teams}
     lu_before, lu_after = {}, {}
+    on_time = {}       # second each player entered the pitch (starters 0) -> minutes played when taken off
     raw_iv = []
     for i, ev in enumerate(events):
         typ, tm = ev["type"]["name"], ev["team"]["name"]
         if typ == "Starting XI":
             timeline[tm].append((0, ev["tactics"]["formation"]))
             lineup[tm] = lineup_from_tactics(ev["tactics"])
+            on_time.update({pid: 0 for pid in lineup[tm]})
+        if typ == "Substitution":
+            on_time.setdefault(ev["substitution"]["replacement"]["id"], t_sec(ev))
         if ev["period"] > 4 or typ not in ("Tactical Shift", "Substitution"):
             continue
         lu_before[i] = dict(lineup[tm])
@@ -327,11 +367,18 @@ def build_match(mid, meta, label) -> list[dict]:
         t = t_sec(first_ev)
         f_before, f_after = formation_at(tm, t), formation_at(tm, g["t_last"] + 1)
         subs_off, subs_on = [], []
+        off_minutes, rank_off, rank_on = [], [], []
         for _, ev in g["events"]:
             if ev["type"]["name"] == "Substitution":
                 rep = ev["substitution"]["replacement"]
-                subs_off.append(f"{ev['player']['name']} ({ev.get('position', {}).get('name')})")
+                off_pos = ev.get("position", {}).get("name")
+                subs_off.append(f"{ev['player']['name']} ({off_pos})")
                 subs_on.append(f"{rep['name']} ({on_position.get(rep['id'])})")
+                off_minutes.append((t_sec(ev) - on_time.get(ev["player"]["id"], 0)) / 60)
+                rank_off.append(position_rank(off_pos))
+                rank_on.append(position_rank(on_position.get(rep["id"]) or off_pos))
+        ron = [r for r in rank_on if not np.isnan(r)]
+        rank_change = np.nansum(rank_on) - np.nansum(rank_off) if subs_on else 0.0
         last_i = g["events"][-1][0]
         shift = lineup_attack_score(lu_after[last_i]) - lineup_attack_score(lu_before[first_i])
         shift = 0.0 if np.isnan(shift) else round(shift, 2)
@@ -343,6 +390,11 @@ def build_match(mid, meta, label) -> list[dict]:
             "formation_changed": f_before != f_after,
             "n_subs": len(subs_on), "subs_off": "; ".join(subs_off), "subs_on": "; ".join(subs_on),
             "attacking_shift": shift,
+            # who is substituted: fatigue of the players taken off, and how the positions change
+            "off_minutes": round(float(np.mean(off_minutes)), 1) if off_minutes else 0.0,
+            "sub_rank_change": round(float(rank_change), 2),       # + = a more attacking player came on
+            "fw_on": sum(r >= 4 for r in ron),                     # wingers / forwards brought on
+            "def_on": sum(0 < r <= 1.5 for r in ron),              # full/centre/wing backs brought on
             "action_class": action_class(shift),
             # finer label used for recommendations: what kind of change x in which direction
             "action_type": ("shape_change_" if f_before != f_after else "subs_only_")
@@ -366,7 +418,8 @@ def build_match(mid, meta, label) -> list[dict]:
                 "formation_before": fmt_formation(f), "formation_after": fmt_formation(f),
                 "opp_formation": fmt_formation(formation_at(ctx["opp"][tm], t)),
                 "formation_changed": False, "n_subs": 0, "subs_off": "", "subs_on": "",
-                "attacking_shift": 0.0, "action_class": "no_change", "action_type": "no_change",
+                "attacking_shift": 0.0, "off_minutes": 0.0, "sub_rank_change": 0.0, "fw_on": 0, "def_on": 0,
+                "action_class": "no_change", "action_type": "no_change",
             })
             if row: rows.append(row)
     return rows
