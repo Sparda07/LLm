@@ -1,0 +1,160 @@
+{
+ "full": {
+  "cols": [
+   "minute",
+   "goal_diff",
+   "pre_xg_for",
+   "pre_xg_against",
+   "pre_shots_for",
+   "pre_shots_against",
+   "pre_possession",
+   "pre_field_tilt",
+   "pre_ppda_log",
+   "man_diff",
+   "elo_diff",
+   "is_home",
+   "subs_used",
+   "ip_width",
+   "ip_depth",
+   "ip_centroid_x",
+   "ip_compactness",
+   "ip_line_height",
+   "op_width",
+   "op_depth",
+   "op_centroid_x",
+   "op_compactness",
+   "op_line_height"
+  ],
+  "median": {
+   "minute": 65.0,
+   "goal_diff": 0.0,
+   "pre_xg_for": 0.1081232185,
+   "pre_xg_against": 0.120515081,
+   "pre_shots_for": 2.0,
+   "pre_shots_against": 2.0,
+   "pre_possession": 0.4979751774793829,
+   "pre_field_tilt": 0.5,
+   "pre_ppda_log": 2.164963715117998,
+   "man_diff": 0.0,
+   "elo_diff": 0.0,
+   "is_home": 1.0,
+   "subs_used": 1.0,
+   "ip_width": 36.43313357743068,
+   "ip_depth": 21.794862915916166,
+   "ip_centroid_x": 64.59279941057659,
+   "ip_compactness": 16.946148237054892,
+   "ip_line_height": 53.52444506512032,
+   "op_width": 28.87190755654892,
+   "op_depth": 19.080413413732835,
+   "op_centroid_x": 46.25818305526886,
+   "op_compactness": 13.760020308836387,
+   "op_line_height": 36.60608867194646
+  },
+  "mean": {
+   "minute": 63.70251841076462,
+   "goal_diff": -0.07032457496136012,
+   "pre_xg_for": 0.2105021423950795,
+   "pre_xg_against": 0.22623230792031035,
+   "pre_shots_for": 2.0321154702794955,
+   "pre_shots_against": 2.132177208263248,
+   "pre_possession": 0.4988482542353228,
+   "pre_field_tilt": 0.49611406229002264,
+   "pre_ppda_log": 2.2327822225091967,
+   "man_diff": -0.010546413310300937,
+   "elo_diff": -0.48212062399524097,
+   "is_home": 0.5004545867806164,
+   "subs_used": 1.0697790708246204,
+   "ip_width": 36.126954766893576,
+   "ip_depth": 22.07548513595322,
+   "ip_centroid_x": 64.39981605924272,
+   "ip_compactness": 16.883256171787746,
+   "ip_line_height": 53.26927153990121,
+   "op_width": 28.9476383732463,
+   "op_depth": 19.198713131304785,
+   "op_centroid_x": 46.89879485192454,
+   "op_compactness": 13.790518167101377,
+   "op_line_height": 37.50161810732747
+  },
+  "std": {
+   "minute": 14.969525924052286,
+   "goal_diff": 1.5843802726658547,
+   "pre_xg_for": 0.27760237427764056,
+   "pre_xg_against": 0.2894340935968011,
+   "pre_shots_for": 1.646065200306028,
+   "pre_shots_against": 1.659665731204815,
+   "pre_possession": 0.14853477979017563,
+   "pre_field_tilt": 0.24152336943020236,
+   "pre_ppda_log": 0.5385996184384249,
+   "man_diff": 0.3266825952362283,
+   "elo_diff": 164.26647497003083,
+   "is_home": 0.5000111584031163,
+   "subs_used": 1.1232597502497284,
+   "ip_width": 4.350990944418069,
+   "ip_depth": 2.800058572869179,
+   "ip_centroid_x": 11.673026536862118,
+   "ip_compactness": 1.7045749169352493,
+   "ip_line_height": 12.021166503700416,
+   "op_width": 2.7607798083688717,
+   "op_depth": 2.6936127241258525,
+   "op_centroid_x": 11.051402536654427,
+   "op_compactness": 1.1803717651452716,
+   "op_line_height": 10.170442542699673
+  }
+ },
+ "cv": {
+  "cols": [
+   "minute",
+   "goal_diff",
+   "all_width",
+   "all_depth",
+   "all_centroid_x",
+   "all_compactness",
+   "all_line_height"
+  ],
+  "median": {
+   "minute": 65.0,
+   "goal_diff": 0.0,
+   "all_width": 31.942339088209817,
+   "all_depth": 20.16967524753646,
+   "all_centroid_x": 55.47469317952692,
+   "all_compactness": 15.017995524654657,
+   "all_line_height": 44.67243941272881
+  },
+  "mean": {
+   "minute": 64.42213279678069,
+   "goal_diff": -0.027364185110663984,
+   "all_width": 32.07814195403568,
+   "all_depth": 20.279771883098366,
+   "all_centroid_x": 55.623481796143786,
+   "all_compactness": 15.059069894411,
+   "all_line_height": 45.298487584195016
+  },
+  "std": {
+   "minute": 16.089276175412692,
+   "goal_diff": 1.5424924978889427,
+   "all_width": 3.3863866185522506,
+   "all_depth": 2.44038750583697,
+   "all_centroid_x": 12.456485779616973,
+   "all_compactness": 1.452823499198751,
+   "all_line_height": 11.878529697190697
+  }
+ },
+ "context": {
+  "cols": [
+   "minute",
+   "goal_diff"
+  ],
+  "median": {
+   "minute": 65.0,
+   "goal_diff": 0.0
+  },
+  "mean": {
+   "minute": 63.70251841076462,
+   "goal_diff": -0.07032457496136012
+  },
+  "std": {
+   "minute": 14.969525924052286,
+   "goal_diff": 1.5843802726658547
+  }
+ }
+}
