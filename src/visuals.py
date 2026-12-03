@@ -21,11 +21,11 @@ from matplotlib.patches import Arc, Circle, Rectangle  # noqa: E402
 from scipy.optimize import linear_sum_assignment  # noqa: E402
 
 L, W = 105, 68                       # metres
-GRASS, LINE = "#2f7d4f", "#e8f3ec"
+GRASS, LINE = "#1c1630", "#b9a8f0"          # dark violet tactics board, lavender lines
 # dark card to match the app's dark theme (figures are images: they do not follow the theme by themselves)
-CARD, INK, MUTED, GRID = "#111a16", "#e4ede8", "#9db3a7", "#26342d"
-BEFORE, AFTER, MOVED = "#cfd8d3", "#ffffff", "#ffc94d"
-LEVEL_COLOUR = {"high": "#22c06a", "medium": "#e0a030", "low": "#5d6b64", "insufficient evidence": "#36423c"}
+CARD, INK, MUTED, GRID = "#15121f", "#ece8f6", "#a99fc4", "#2a2340"
+BEFORE, AFTER, MOVED = "#cfc8e3", "#ffffff", "#ffc94d"
+LEVEL_COLOUR = {"high": "#a78bfa", "medium": "#e0a030", "low": "#5d5873", "insufficient evidence": "#3a3450"}
 RC = {"text.color": INK, "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": INK,
       "axes.edgecolor": GRID, "legend.labelcolor": INK}
 SHORT = {
@@ -71,7 +71,7 @@ def _pitch(ax):
     ax.set_xlim(-3, L + 3); ax.set_ylim(W + 3, -3); ax.set_aspect("equal"); ax.axis("off")
 
 
-def _players(ax, pts, colour, size=230, edge="#1b2420", z=3):
+def _players(ax, pts, colour, size=230, edge="#120e1f", z=3):
     ax.scatter(pts[:, 0], pts[:, 1], s=size, c=colour, edgecolors=edge, linewidths=1.2, zorder=z)
     ax.scatter([5], [W / 2], s=size, c="#9fd3ff", edgecolors=edge, linewidths=1.2, zorder=z)   # goalkeeper
 
@@ -154,7 +154,7 @@ def _options(actions, baseline):
     ax.set_yticks(y, labels, fontsize=8.5)
     for yi, (rate, lvl) in enumerate(zip(bar, d["confidence_level"])):
         ax.text(1.5, yi, f"{rate * 100:.0f}%", va="center", ha="left", fontsize=8.5,
-                color="#08120d" if lvl in ("high", "medium") else INK, fontweight="bold", zorder=5)
+                color="#120e1f" if lvl in ("high", "medium") else INK, fontweight="bold", zorder=5)
     ax.set_xlim(0, 100)
     ax.set_xlabel("Chance of a better next 15 minutes (%) — bar: model estimate, dot: past similar cases"
                   if use_model else "Improved in the next 15 minutes (%)", fontsize=8.5)
