@@ -47,7 +47,8 @@
     <p id="msg">Starting the tactical assistant… The free server sleeps when nobody is using it,
        so the first visit can take up to a minute.</p>
     <div class="bar"><i></i></div>
-    <div id="slow">Still waking up. You can also <a id="direct" target="_blank" rel="noopener">open the app directly</a>.</div>
+    <div id="slow">Taking long? The app may be asleep: <a id="direct" target="_blank" rel="noopener">open it here to wake it up</a>,
+      then reload this page.</div>
   </div>
 </div>
 <script>
@@ -64,8 +65,12 @@
     id = Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join("");
     try { localStorage.setItem("fm_visitor", id); } catch (e) {}
   }
-  var url = base + "/?embed=true&v=" + id;      // embed=true: required to frame a *.streamlit.app app
-  document.getElementById("direct").href = url;
+  var direct = base + "/?v=" + id;
+  // *.streamlit.app: frame the inner app path directly. Its embed=true wrapper squeezes the app into a ~150 px
+  // strip, and the plain address refuses to be framed. If the app is asleep, the wake-up button is on the
+  // plain address, so the "open the app directly" link goes there.
+  var url = /\.streamlit\.app$/.test(base.replace(/^https?:\/\//, "")) ? base + "/~/+/?v=" + id : direct;
+  document.getElementById("direct").href = direct;
 
   var frame = document.createElement("iframe");
   frame.title = "FootballMind";
@@ -75,7 +80,7 @@
   });
   frame.src = url;
   document.body.appendChild(frame);
-  setTimeout(function () { document.getElementById("slow").style.display = "block"; }, 45000);
+  setTimeout(function () { document.getElementById("slow").style.display = "block"; }, 25000);
 })();
 </script>
 </body>

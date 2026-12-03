@@ -22,4 +22,7 @@ def test_write_web_config(tmp_path):
 def test_web_page_uses_config():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert '<script src="config.js"></script>' in html
-    assert 'createElement("iframe")' in html and '"/?embed=true&v=" + id' in html   # streamlit.app needs embed=true
+    assert 'createElement("iframe")' in html
+    # *.streamlit.app: frame the inner app path (the embed=true wrapper shrinks the app to ~150 px);
+    # the wake-up link goes to the normal address, where Streamlit shows its "get this app back up" button
+    assert '"/~/+/?v=" + id' in html and 'base + "/?v=" + id' in html
