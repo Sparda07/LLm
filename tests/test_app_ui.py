@@ -69,3 +69,21 @@ def test_delete_current_chat_starts_new():
     assert not at.exception, at.exception
     assert not (history.CHAT_DIR / f"{cid}.json").exists()
     assert at.session_state["chat_id"] != cid
+
+
+def test_chat_title_markdown_is_escaped():
+    title = "![x](https://example.invalid/p.png) :red[hi]"
+    cid = saved_chat(title)
+    at = run_app()
+    label = at.sidebar.button(key=f"chat_{cid}").label
+    assert label.startswith(r"\!\[x\]\(")             # every Markdown character escaped ...
+    assert label.replace("\\", "") == title               # ... and the text itself kept as typed
+
+
+def test_stale_pending_text_not_sent_into_opened_chat():
+    cid = saved_chat()
+    at = run_app()
+    at.session_state["pending"] = "stray text"
+    at.sidebar.button(key=f"chat_{cid}").click().run()
+    assert not at.exception, at.exception
+    assert [m["content"] for m in at.session_state["messages"]] == ["hi", "70', losing 0-1, 4-3-3", "ok"]

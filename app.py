@@ -226,6 +226,7 @@ def new_session():
                              ask_mcq=True)
     ss.mcq_round = 0
     ss.chat_id = history.new_id()
+    ss.pop("pending", None)                     # text waiting for the old chat must not leak into this one
 
 
 def save_chat():
@@ -422,6 +423,12 @@ def svg_uri(svg: str) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
+def md_escape(text: str) -> str:
+    """Chat titles are user text: show them literally (button labels render Markdown: links, images, colours)."""
+    import re
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!:$~|<>])", r"\\\1", text)
+
+
 def chat_groups(chats: list[dict]) -> list[tuple[str, list[dict]]]:
     """Today / Previous 7 days / Older, newest first (empty groups dropped)."""
     import time
@@ -455,7 +462,7 @@ def sidebar():
                 current = c["id"] == ss.chat_id
                 n = c["n_user"]
                 with st.container(horizontal=True, key=f"row_{c['id']}"):
-                    if st.button(c["title"], key=f"chat_{c['id']}", type="tertiary", width="stretch",
+                    if st.button(md_escape(c["title"]), key=f"chat_{c['id']}", type="tertiary", width="stretch",
                                  help=f"{ago(c['updated'])} · {n} message{'s' if n != 1 else ''}"):
                         if not current:
                             open_chat(c["id"])

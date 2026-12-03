@@ -87,16 +87,32 @@ def load(chat_id: str) -> dict:
     return doc
 
 
+_META: dict[str, tuple[int, int, dict]] = {}     # file path -> (mtime_ns, size, listing row)
+
+
+def _read_meta(path: Path) -> dict:
+    d = json.loads(path.read_text(encoding="utf-8"))
+    return {"id": d["id"], "title": d["title"], "updated": d["updated"],
+            "n_user": sum(m["role"] == "user" for m in d["messages"])}
+
+
 def list_chats() -> list[dict]:
-    """Newest first: id, title, updated time, number of coach messages."""
-    out = []
+    """Newest first: id, title, updated time, number of coach messages.
+    Called on every rerun (sidebar): only files that changed since the last call are parsed again."""
+    out, seen = [], set()
     for p in CHAT_DIR.glob("*.json") if CHAT_DIR.exists() else []:
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
+            st = p.stat()
+            key = str(p)
+            seen.add(key)
+            hit = _META.get(key)
+            if hit is None or hit[:2] != (st.st_mtime_ns, st.st_size):
+                _META[key] = (st.st_mtime_ns, st.st_size, _read_meta(p))
+            out.append(_META[key][2])
         except (OSError, json.JSONDecodeError):
             continue
-        out.append({"id": d["id"], "title": d["title"], "updated": d["updated"],
-                    "n_user": sum(m["role"] == "user" for m in d["messages"])})
+    for key in set(_META) - seen:
+        _META.pop(key, None)
     return sorted(out, key=lambda c: c["updated"], reverse=True)
 
 
