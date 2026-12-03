@@ -1,6 +1,8 @@
-# Opens the online demo every 6 hours so the free Hugging Face Space does not go to sleep.
-# Set the repository variable FOOTBALLMIND_APP_URL (Settings -> Secrets and variables -> Actions -> Variables)
-# to the app address printed by scripts/13_deploy_space.py, e.g. https://<user>-footballmind.hf.space
+# Opens the online demo every 6 hours in a real (headless) browser so the free Streamlit Community Cloud app
+# does not go to sleep (it sleeps after 12 hours without visitors; a plain HTTP ping does not count).
+# If it is already asleep, the "get this app back up" button is clicked.
+# Set the repository variable FOOTBALLMIND_APP_URL (Settings -> Secrets and variables -> Actions -> Variables),
+# e.g. https://footballmind.streamlit.app
 name: keep-awake
 on:
   schedule:
@@ -8,13 +10,33 @@ on:
   workflow_dispatch:
 permissions: {}
 jobs:
-  ping:
+  visit:
     runs-on: ubuntu-latest
     if: ${{ vars.FOOTBALLMIND_APP_URL != '' }}
     steps:
-      - name: Open the app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install a headless browser
+        run: |
+          pip install playwright==1.47.0
+          python -m playwright install --with-deps chromium
+      - name: Visit the app
         env:
           APP_URL: ${{ vars.FOOTBALLMIND_APP_URL }}
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 120 "$APP_URL" || true)
-          echo "HTTP $code from $APP_URL"
+          python - <<'EOF'
+          import os
+          from playwright.sync_api import sync_playwright
+          url = os.environ["APP_URL"]
+          with sync_playwright() as p:
+              page = p.chromium.launch().new_page()
+              page.goto(url, timeout=120000)
+              page.wait_for_timeout(15000)
+              wake = page.get_by_role("button", name="Yes, get this app back up!")
+              if wake.count():
+                  print("app was asleep -> waking it")
+                  wake.first.click()
+                  page.wait_for_timeout(90000)
+              print("visited", url)
+          EOF

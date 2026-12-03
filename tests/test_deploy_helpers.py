@@ -22,4 +22,4 @@ def test_write_web_config(tmp_path):
 def test_web_page_uses_config():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert '<script src="config.js"></script>' in html
-    assert 'createElement("iframe")' in html and '"/?v=" + id' in html
+    assert 'createElement("iframe")' in html and '"/?embed=true&v=" + id' in html   # streamlit.app needs embed=true

@@ -64,7 +64,7 @@
     id = Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join("");
     try { localStorage.setItem("fm_visitor", id); } catch (e) {}
   }
-  var url = base + "/?v=" + id;
+  var url = base + "/?embed=true&v=" + id;      // embed=true: required to frame a *.streamlit.app app
   document.getElementById("direct").href = url;
 
   var frame = document.createElement("iframe");

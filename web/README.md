@@ -1,32 +1,42 @@
 # FootballMind on Vercel
 
-This folder is a small static page for Vercel (for example `footballmind.vercel.app`). It shows the app full screen.
-The app itself runs on a Hugging Face Space, because Vercel cannot run a Streamlit server.
+This folder is a small static page for Vercel. It shows the app full screen. The app itself runs on
+Streamlit Community Cloud (free), because Vercel cannot run a Streamlit server. Hugging Face Docker Spaces
+would also work, but they now need a PRO subscription; `scripts/13_deploy_space.py` still supports them.
 
 ```
-visitor ──▶ footballmind.vercel.app (this folder) ──iframe──▶ <user>-footballmind.hf.space (Streamlit app)
+visitor ──▶ <project>.vercel.app (this folder) ──iframe──▶ footballmind.streamlit.app (Streamlit app, `demo` branch)
 ```
 
 ## Publishing
 
-1. **Deploy the app to Hugging Face** with `python scripts/13_deploy_space.py`. The script's docstring has the
-   one-time setup: `pip install huggingface_hub`, `hf auth login` and `GROQ_API_KEY`. The script writes the app
-   address into `web/config.js`.
-2. **Deploy this folder to Vercel.** Pick one:
-   - **From the command line:** `cd web`, then `npx vercel --prod`. The first run asks you to log in and to name
-     the project. The name `footballmind` gives `footballmind.vercel.app` if it is free.
-   - **From the dashboard:** vercel.com → Add New → Project → import the GitHub repo. Set Root Directory to
-     `web` and Framework Preset to "Other". Every push to `main` then redeploys the page.
-3. **Keep the Space awake (optional).** In the GitHub repo, go to Settings → Secrets and variables → Actions →
-   Variables and add `FOOTBALLMIND_APP_URL` with the app address. The workflow
-   `.github/workflows/keep-awake.yml` then opens the app every 6 hours. A free Space otherwise sleeps after a
-   few days with no visitors.
+1. **Push the app branch.** Run `python scripts/14_publish_demo_branch.py`. This pushes the `demo` branch: code,
+   derived case table and models, and no keys.
+2. **Create the app (one time).** Go to share.streamlit.io, sign in with GitHub, then Create app → Deploy a public
+   app from GitHub, and fill in:
+   - Repository: `Sparda07/LLm`
+   - Branch: `demo`
+   - Main file path: `app.py`
+   - App URL: `footballmind`
+   - Advanced settings → Python version: 3.11
+   - Advanced settings → Secrets:
+     ```toml
+     GROQ_API_KEY = "gsk_..."
+     FOOTBALLMIND_PUBLIC = "1"
+     ```
+   After this, re-running step 1 updates the live app automatically.
+3. **Point this page at the app.** `config.js` holds the app address. If you picked a different App URL in step 2,
+   change the address in `config.js`.
+4. **Deploy this folder.** Run `npx vercel --prod` from `web/`.
+5. **Keep the app awake (optional).** In the GitHub repo, go to Settings → Secrets and variables → Actions →
+   Variables and add `FOOTBALLMIND_APP_URL` = `https://footballmind.streamlit.app`. The workflow
+   `.github/workflows/keep-awake.yml` then visits the app every 6 hours.
 
 ## What visitors get
 
-- **Their own chats.** Each browser gets a random id, stored in `localStorage` and passed as `?v=`. Visitors do
-  not see each other's chats. Chats reset when the Space restarts.
+- **Their own chats.** Each browser gets a random id, stored in `localStorage` and passed as `?v=`. Visitors do not
+  see each other's chats. Chats reset when the app restarts.
 - **A rationed Groq key**, shared by everyone. The defaults are 120 LLM-written answers per hour, 800 per day and
-  20 per visit. You can change them with the Space variables `FOOTBALLMIND_LLM_PER_HOUR`,
-  `FOOTBALLMIND_LLM_PER_DAY` and `FOOTBALLMIND_LLM_PER_SESSION`. Over a limit, the answer comes from the template.
-  The evidence and numbers are the same; only the wording is plainer.
+  20 per visit. Change them with the secrets `FOOTBALLMIND_LLM_PER_HOUR`, `FOOTBALLMIND_LLM_PER_DAY` and
+  `FOOTBALLMIND_LLM_PER_SESSION`. Over a limit, the answer comes from the template: same evidence and numbers,
+  plainer wording.
