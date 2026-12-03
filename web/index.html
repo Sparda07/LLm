@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FootballMind</title>
+<meta name="description" content="Evidence-based tactical assistant for football coaches: what worked in similar professional matches, compared with making no change. English and Bangla.">
+<meta property="og:title" content="FootballMind: tactical assistant for coaches">
+<meta property="og:description" content="Describe the match situation and see which tactical changes worked in 2,651 professional matches, compared with making no change.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0b0912">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0b0912; --accent: #8b5cf6; --light: #c4b5fd; --muted: rgba(236,232,246,.62); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: #ece8f6; font-family: Inter, system-ui, sans-serif; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+  #cover { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; z-index: 2;
+           background: radial-gradient(120% 70% at 50% 120%, #2a1650 0%, transparent 60%),
+                       radial-gradient(90% 60% at 50% -20%, #1a1230 0%, var(--bg) 60%);
+           transition: opacity .6s ease, visibility .6s; }
+  #cover.gone { opacity: 0; visibility: hidden; }
+  .box { max-width: 460px; }
+  .box img { width: 68px; height: 68px; border-radius: 22px; box-shadow: 0 0 40px rgba(139,92,246,.5);
+             animation: float 3.2s ease-in-out infinite; }
+  h1 { font-family: "Space Grotesk", sans-serif; font-size: clamp(1.7rem, 6vw, 2.4rem); margin: 20px 0 8px; }
+  h1 span { background: linear-gradient(90deg, #a78bfa, #f0abfc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { color: var(--muted); line-height: 1.55; margin: 0 0 18px; }
+  .bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; max-width: 260px; margin: 0 auto; }
+  .bar i { display: block; height: 100%; width: 40%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), #f0abfc);
+           animation: slide 1.4s ease-in-out infinite; }
+  #slow { display: none; margin-top: 18px; font-size: .9rem; }
+  a { color: var(--light); }
+  @keyframes float { 50% { transform: translateY(-6px); } }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<div id="cover">
+  <div class="box">
+    <img src="favicon.svg" alt="">
+    <h1>Football<span>Mind</span></h1>
+    <p id="msg">Starting the tactical assistant… The free server sleeps when nobody is using it,
+       so the first visit can take up to a minute.</p>
+    <div class="bar"><i></i></div>
+    <div id="slow">Still waking up. You can also <a id="direct" target="_blank" rel="noopener">open the app directly</a>.</div>
+  </div>
+</div>
+<script>
+(function () {
+  var base = (window.FOOTBALLMIND_APP_URL || "").replace(/\/+$/, "");
+  var msg = document.getElementById("msg");
+  if (!base) { msg.textContent = "The app address is not configured yet (web/config.js)."; return; }
+
+  // a random id kept in this browser, so the visitor sees their own chat history next time
+  var id = null;
+  try { id = localStorage.getItem("fm_visitor"); } catch (e) {}
+  if (!/^[0-9a-f]{16}$/.test(id || "")) {
+    var b = new Uint8Array(8); crypto.getRandomValues(b);
+    id = Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join("");
+    try { localStorage.setItem("fm_visitor", id); } catch (e) {}
+  }
+  var url = base + "/?v=" + id;
+  document.getElementById("direct").href = url;
+
+  var frame = document.createElement("iframe");
+  frame.title = "FootballMind";
+  frame.allow = "clipboard-write";
+  frame.addEventListener("load", function () {
+    setTimeout(function () { document.getElementById("cover").classList.add("gone"); }, 1200);
+  });
+  frame.src = url;
+  document.body.appendChild(frame);
+  setTimeout(function () { document.getElementById("slow").style.display = "block"; }, 45000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+window.FOOTBALLMIND_APP_URL = "";

@@ -67,12 +67,18 @@ def title_of(messages: list[dict]) -> str:
     return first if len(first) <= 60 else first[:57] + "…"
 
 
-def save(chat_id: str, messages: list[dict], mcq_round: int, session_state: dict) -> None:
+def _dir(folder: Path | None) -> Path:
+    """`folder`: a visitor's own sub-folder in the public demo; default CHAT_DIR."""
+    return Path(folder) if folder is not None else CHAT_DIR
+
+
+def save(chat_id: str, messages: list[dict], mcq_round: int, session_state: dict, folder: Path | None = None) -> None:
     """Write the chat (only once the coach has said something)."""
     if not any(m["role"] == "user" for m in messages):
         return
-    CHAT_DIR.mkdir(parents=True, exist_ok=True)
-    path = CHAT_DIR / f"{chat_id}.json"
+    d = _dir(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{chat_id}.json"
     created = json.loads(path.read_text(encoding="utf-8"))["created"] if path.exists() else time.time()
     doc = {"id": chat_id, "title": title_of(messages), "created": created, "updated": time.time(),
            "mcq_round": mcq_round, "session": session_state, "messages": [_msg_out(m) for m in messages]}
@@ -81,8 +87,8 @@ def save(chat_id: str, messages: list[dict], mcq_round: int, session_state: dict
     tmp.replace(path)                    # atomic: a crash never leaves a half-written chat
 
 
-def load(chat_id: str) -> dict:
-    doc = json.loads((CHAT_DIR / f"{chat_id}.json").read_text(encoding="utf-8"))
+def load(chat_id: str, folder: Path | None = None) -> dict:
+    doc = json.loads((_dir(folder) / f"{chat_id}.json").read_text(encoding="utf-8"))
     doc["messages"] = [_msg_in(m) for m in doc["messages"]]
     return doc
 
@@ -96,11 +102,12 @@ def _read_meta(path: Path) -> dict:
             "n_user": sum(m["role"] == "user" for m in d["messages"])}
 
 
-def list_chats() -> list[dict]:
+def list_chats(folder: Path | None = None) -> list[dict]:
     """Newest first: id, title, updated time, number of coach messages.
     Called on every rerun (sidebar): only files that changed since the last call are parsed again."""
+    d = _dir(folder)
     out, seen = [], set()
-    for p in CHAT_DIR.glob("*.json") if CHAT_DIR.exists() else []:
+    for p in d.glob("*.json") if d.exists() else []:
         try:
             st = p.stat()
             key = str(p)
@@ -111,10 +118,10 @@ def list_chats() -> list[dict]:
             out.append(_META[key][2])
         except (OSError, json.JSONDecodeError):
             continue
-    for key in set(_META) - seen:
+    for key in [k for k in _META if Path(k).parent == d and k not in seen]:   # deleted files of this folder
         _META.pop(key, None)
     return sorted(out, key=lambda c: c["updated"], reverse=True)
 
 
-def delete(chat_id: str) -> None:
-    (CHAT_DIR / f"{chat_id}.json").unlink(missing_ok=True)
+def delete(chat_id: str, folder: Path | None = None) -> None:
+    (_dir(folder) / f"{chat_id}.json").unlink(missing_ok=True)

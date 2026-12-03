@@ -7,6 +7,9 @@ The coach just types the situation. Everything else happens in the backend (src/
   -> retrieve similar past cases -> statistical confidence + match outlook -> LLM explanation with citations.
 The evaluation scripts use the same ChatSession, so what is evaluated is what the coach uses.
 """
+import os
+import re
+import secrets
 import sys
 from pathlib import Path
 
@@ -16,6 +19,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 import history  # noqa: E402
+from budget import LlmBudget  # noqa: E402
 import llm_backend  # noqa: E402
 from llm import DEFAULT_MODEL  # noqa: E402
 from pipeline import ChatSession  # noqa: E402
@@ -23,6 +27,30 @@ from retrieval import CaseIndex, load_cases  # noqa: E402
 from visuals import SHORT, formation_change_figure, options_figure  # noqa: E402
 
 st.set_page_config(page_title="FootballMind", page_icon="⚽", layout="centered", initial_sidebar_state="auto")
+
+# Public online demo (FOOTBALLMIND_PUBLIC=1, set by scripts/13_deploy_space.py): every visitor gets their own chat
+# folder (random id in the ?v= link; the Vercel page keeps it in the visitor's browser) and the shared Groq key
+# is rationed. Over the limits the answer comes from the template: same evidence and numbers, plainer wording.
+PUBLIC = os.environ.get("FOOTBALLMIND_PUBLIC") == "1"
+PER_SESSION = int(os.environ.get("FOOTBALLMIND_LLM_PER_SESSION", "20"))
+
+
+@st.cache_resource
+def llm_budget() -> LlmBudget:
+    """One budget for all visitors of this server."""
+    return LlmBudget(int(os.environ.get("FOOTBALLMIND_LLM_PER_HOUR", "120")),
+                     int(os.environ.get("FOOTBALLMIND_LLM_PER_DAY", "800")))
+
+
+def visitor_folder() -> Path | None:
+    if not PUBLIC:
+        return None
+    vid = st.query_params.get("v", "")
+    if not re.fullmatch(r"[0-9a-f]{16}", vid):
+        vid = secrets.token_hex(8)
+        st.query_params["v"] = vid
+    return history.CHAT_DIR / vid
+
 
 BOT_AVATAR = ROOT / "assets" / "bot.svg"          # football + neural-network logo
 BOT_IMG = "data:image/svg+xml;base64," + __import__("base64").b64encode(BOT_AVATAR.read_bytes()).decode()
@@ -227,18 +255,32 @@ def new_session():
     ss.mcq_round = 0
     ss.chat_id = history.new_id()
     ss.pop("pending", None)                     # text waiting for the old chat must not leak into this one
+    ss.llm_ok = ss.session.use_llm              # LLM reachable at all (llm_gate may switch it off per answer)
+
+
+def llm_gate():
+    """Public demo: ration the shared LLM key before each answer."""
+    if not PUBLIC or not ss.llm_ok:
+        return
+    allowed = ss.llm_used < PER_SESSION and llm_budget().take()
+    ss.session.use_llm = allowed
+    if allowed:
+        ss.llm_used += 1
+    else:
+        st.toast("The demo's AI-writing quota is used up for now. Answers use the plain template "
+                 "(same evidence and numbers).", icon=":material/hourglass_top:")
 
 
 def save_chat():
     """Persist the current conversation to data/chats/ (local only)."""
     try:
-        history.save(ss.chat_id, ss.messages, ss.mcq_round, ss.session.snapshot())
+        history.save(ss.chat_id, ss.messages, ss.mcq_round, ss.session.snapshot(), folder=ss.folder)
     except Exception as e:                       # history must never break the chat itself
         st.toast(f"Could not save chat history ({e})", icon=":material/warning:")
 
 
 def open_chat(chat_id: str):
-    doc = history.load(chat_id)
+    doc = history.load(chat_id, folder=ss.folder)
     new_session()
     ss.chat_id, ss.messages, ss.mcq_round = doc["id"], doc["messages"], doc["mcq_round"]
     ss.session.restore(doc["session"])
@@ -256,6 +298,7 @@ def ago(ts: float) -> str:
 
 ss = st.session_state
 if "session" not in ss:
+    ss.folder, ss.llm_used = visitor_folder(), 0
     new_session()
 
 
@@ -389,6 +432,7 @@ def show_mcq(m: dict):
         chosen = [f"{q['text']} **{dict(q['options'])[answers[q['key']]]}**" for q in m["mcq"]
                   if answers[q["key"]] != "skip"]
         m["answered"] = " · ".join(chosen) if chosen else ui["skip_all"]
+        llm_gate()
         with chat("assistant"):
             out = run_streaming(lambda: ss.session.answer_mcq(answers))
         ss.messages.append({"role": "assistant", **answer_reply(out)})
@@ -450,7 +494,7 @@ def sidebar():
             st.rerun()
         q = st.text_input("Search chats", key="chat_search", placeholder="Search chats…",
                           label_visibility="collapsed", icon=":material/search:")
-        chats = history.list_chats()
+        chats = history.list_chats(folder=ss.folder)
         shown = [c for c in chats if not q or q.lower() in c["title"].lower()]
         if not chats:
             st.caption("Your chats will appear here.")
@@ -468,14 +512,14 @@ def sidebar():
                             open_chat(c["id"])
                             st.rerun()
                     if st.button(":material/delete:", key=f"del_{c['id']}", type="tertiary", help="Delete this chat"):
-                        history.delete(c["id"])
+                        history.delete(c["id"], folder=ss.folder)
                         if current:
                             new_session()
                         st.rerun()
         st.html(f"""<style>.st-key-row_{ss.chat_id} {{ background: var(--fm-soft); box-shadow: inset 2px 0 0 #a78bfa; }}
                     .st-key-chat_{ss.chat_id} button {{ color: #fff !important; }}</style>
           <div class="fm-side-card"><b>{n_matches:,}</b> professional matches · <b>{n_cases:,}</b> past situations<br>
-          Data: StatsBomb Open Data. Chats are saved {'on this computer' if llm_backend.BACKEND == 'ollama' else 'on this server'}.</div>""")
+          Data: StatsBomb Open Data. {'Your chats are private to your browser.' if PUBLIC else 'Chats are saved on this computer.'}</div>""")
 
 
 def top_bar():
@@ -511,6 +555,7 @@ def process(text: str):
     ss.messages.append({"role": "user", "content": text})
     with chat("user"):
         st.markdown(text)
+    llm_gate()
     with chat("assistant"):
         out = run_streaming(lambda: ss.session.turn(text))
     ss.messages.append({"role": "assistant", **answer_reply(out)})

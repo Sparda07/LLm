@@ -87,3 +87,43 @@ def test_stale_pending_text_not_sent_into_opened_chat():
     at.sidebar.button(key=f"chat_{cid}").click().run()
     assert not at.exception, at.exception
     assert [m["content"] for m in at.session_state["messages"]] == ["hi", "70', losing 0-1, 4-3-3", "ok"]
+
+
+# ------------------------------------------------------------------ public demo mode
+VISITOR_A, VISITOR_B = "a" * 16, "b" * 16
+
+
+def test_public_mode_gives_each_visitor_their_own_chats(monkeypatch):
+    monkeypatch.setenv("FOOTBALLMIND_PUBLIC", "1")
+    cid = history.new_id()
+    history.save(cid, [{"role": "user", "content": "visitor A's chat"}], 0, {}, folder=history.CHAT_DIR / VISITOR_A)
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.query_params["v"] = VISITOR_B
+    at.run()
+    assert not at.exception, at.exception
+    assert not [b for b in at.sidebar.button if b.key == f"chat_{cid}"]
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.query_params["v"] = VISITOR_A
+    at.run()
+    assert at.sidebar.button(key=f"chat_{cid}")
+
+
+def test_public_mode_assigns_a_visitor_id(monkeypatch):
+    monkeypatch.setenv("FOOTBALLMIND_PUBLIC", "1")
+    at = run_app()
+    vid = at.query_params["v"]
+    vid = vid[0] if isinstance(vid, list) else vid
+    assert len(vid) == 16 and all(ch in "0123456789abcdef" for ch in vid)
+
+
+def test_public_mode_over_quota_answers_without_llm(monkeypatch):
+    monkeypatch.setenv("FOOTBALLMIND_PUBLIC", "1")
+    monkeypatch.setenv("FOOTBALLMIND_LLM_PER_SESSION", "0")
+    monkeypatch.setattr(llm_backend, "available", lambda: True)
+    calls = []
+    monkeypatch.setattr(llm_backend, "complete", lambda *a, **k: calls.append(1) or "x")
+    at = run_app()
+    at.button(key="chip_0").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["session"].use_llm is False
+    assert calls == []

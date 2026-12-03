@@ -12,17 +12,21 @@ Then:
 
 The Groq key is stored as a Space *secret* (encrypted, not visible in the Space files).
 Re-running the script updates the same Space.
+
+The Space runs in public-demo mode (FOOTBALLMIND_PUBLIC=1): each visitor has their own chats and the Groq key
+is rationed. The script also writes the Space address into web/config.js, the page deployed to Vercel
+(see web/README.md).
 """
 import argparse
 import os
+import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from huggingface_hub import HfApi
-
 ROOT = Path(__file__).resolve().parents[1]
+WEB_CONFIG = ROOT / "web" / "config.js"
 FILES = {                                     # Space path -> local path
     "app.py": ROOT / "app.py",
     ".streamlit/config.toml": ROOT / ".streamlit" / "config.toml",
@@ -60,6 +64,15 @@ def pick_groq_model(key: str) -> str:
              f"Set one with: $env:GROQ_MODEL = '<model id>'")
 
 
+def space_url(user: str, name: str) -> str:
+    """Direct address of a Space's app (what the Vercel page embeds)."""
+    return "https://" + re.sub(r"[^a-z0-9-]", "-", f"{user}-{name}".lower()) + ".hf.space"
+
+
+def write_web_config(url: str, path: Path = WEB_CONFIG) -> None:
+    path.write_text(f'window.FOOTBALLMIND_APP_URL = "{url}";\n', encoding="utf-8")
+
+
 def stage(folder: Path) -> Path:
     """Copy exactly the files the Space needs into `folder`."""
     for dst, src in FILES.items():
@@ -83,6 +96,7 @@ def main():
         print(f"staged in {args.stage_only}")
         return
 
+    from huggingface_hub import HfApi            # only needed for the upload:  pip install huggingface_hub
     api = HfApi()
     try:
         user = api.whoami()["name"]
@@ -96,6 +110,7 @@ def main():
         print(f"uploading {size:.1f} MB to https://huggingface.co/spaces/{repo_id} ...")
 
         api.create_repo(repo_id, repo_type="space", space_sdk="docker", private=args.private, exist_ok=True)
+        api.add_space_variable(repo_id, "FOOTBALLMIND_PUBLIC", "1")
         key = os.environ.get("GROQ_API_KEY", "").strip()
         if key:
             model = pick_groq_model(key)
@@ -106,7 +121,10 @@ def main():
             print("WARNING: GROQ_API_KEY not set -> the demo runs without the language model (template answers)")
         api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=str(folder),
                           commit_message="Update FootballMind demo", delete_patterns=["src/*", "assets/*"])
-    print(f"\ndone. The Space builds for ~3-5 minutes, then it is live at:\n  https://huggingface.co/spaces/{repo_id}")
+    url = space_url(user, args.name)
+    write_web_config(url)
+    print(f"\ndone. The Space builds for ~3-5 minutes, then it is live at:\n  https://huggingface.co/spaces/{repo_id}"
+          f"\n  app address: {url}\n\nweb/config.js now points to it. Next: deploy web/ to Vercel (see web/README.md).")
 
 
 if __name__ == "__main__":

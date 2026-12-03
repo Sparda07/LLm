@@ -1,0 +1,20 @@
+# Opens the online demo every 6 hours so the free Hugging Face Space does not go to sleep.
+# Set the repository variable FOOTBALLMIND_APP_URL (Settings -> Secrets and variables -> Actions -> Variables)
+# to the app address printed by scripts/13_deploy_space.py, e.g. https://<user>-footballmind.hf.space
+name: keep-awake
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.FOOTBALLMIND_APP_URL != '' }}
+    steps:
+      - name: Open the app
+        env:
+          APP_URL: ${{ vars.FOOTBALLMIND_APP_URL }}
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 120 "$APP_URL" || true)
+          echo "HTTP $code from $APP_URL"
